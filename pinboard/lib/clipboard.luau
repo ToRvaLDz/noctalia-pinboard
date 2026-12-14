@@ -89,4 +89,29 @@ function M.decide(hasWlPaste, listResult)
   return choose(stdout)
 end
 
+function M.shellQuote(s)
+  local escaped = s:gsub("'", "'\\''")
+  return "'" .. escaped .. "'"
+end
+
+-- The only sh -c strings the service builds. --no-newline stops wl-paste
+-- from adding a newline of its own; the selection is stored verbatim. exec
+-- keeps the host's process-group kill pointed at wl-paste itself.
+function M.pasteToFileCmd(kind, mime, path)
+  local flags = kind == "text" and "--no-newline " or ""
+  return "exec wl-paste " .. flags .. "--type " .. M.shellQuote(mime) .. " > " .. M.shellQuote(path)
+end
+
+-- sha256sum prints "<64 hex>  <file>".
+function M.parseSha256(stdout)
+  if type(stdout) ~= "string" then
+    return nil
+  end
+  local digest = stdout:match("^(%x+)%s")
+  if digest == nil or #digest ~= 64 then
+    return nil
+  end
+  return digest:lower()
+end
+
 return M

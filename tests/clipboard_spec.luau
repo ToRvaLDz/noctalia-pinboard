@@ -62,4 +62,52 @@ T.test("decide maps only unrecognised types to nothing", function()
   T.eq(clip.decide(true, ok("TARGETS\nUTF8_STRING\napplication/x-foo\nimage/svg+xml\n")).outcome, "nothing")
 end)
 
+T.test("shellQuote single-quotes and escapes embedded quotes", function()
+  T.eq(clip.shellQuote("abc"), "'abc'")
+  T.eq(clip.shellQuote("a'b"), "'a'\\''b'")
+  T.eq(clip.shellQuote("$(rm -rf x); `y` \"z\""), "'$(rm -rf x); `y` \"z\"'")
+  T.eq(clip.shellQuote(""), "''")
+end)
+
+T.test("pasteToFileCmd for text matches the hand-written literal", function()
+  T.eq(
+    clip.pasteToFileCmd("text", "text/plain;charset=utf-8", "/d/images/.incoming-x.txt"),
+    "exec wl-paste --no-newline --type 'text/plain;charset=utf-8' > '/d/images/.incoming-x.txt'"
+  )
+end)
+
+T.test("pasteToFileCmd for an image matches the hand-written literal", function()
+  T.eq(
+    clip.pasteToFileCmd("image", "image/png", "/d/images/.incoming-x"),
+    "exec wl-paste --type 'image/png' > '/d/images/.incoming-x'"
+  )
+end)
+
+T.test("pasteToFileCmd quotes a path or mime holding a single quote", function()
+  T.eq(
+    clip.pasteToFileCmd("image", "image/png", "/d/it's/.incoming-x"),
+    "exec wl-paste --type 'image/png' > '/d/it'\\''s/.incoming-x'"
+  )
+  T.eq(
+    clip.pasteToFileCmd("text", "text/plain'; id; '", "/p"),
+    "exec wl-paste --no-newline --type 'text/plain'\\''; id; '\\''' > '/p'"
+  )
+end)
+
+T.test("parseSha256 reads the leading 64-hex digest of sha256sum output", function()
+  local sha = string.rep("0123456789abcdef", 4)
+  T.eq(clip.parseSha256(sha .. "  /d/images/.incoming-x\n"), sha)
+  T.eq(clip.parseSha256(string.upper(sha) .. "  f\n"), string.lower(sha))
+end)
+
+T.test("parseSha256 rejects short, long, non-hex and empty output", function()
+  local sha = string.rep("a", 64)
+  T.eq(clip.parseSha256(""), nil)
+  T.eq(clip.parseSha256(nil), nil)
+  T.eq(clip.parseSha256(string.rep("a", 63) .. " f"), nil)
+  T.eq(clip.parseSha256(sha .. "a  f"), nil)
+  T.eq(clip.parseSha256(string.rep("g", 64) .. "  f"), nil)
+  T.eq(clip.parseSha256("sha256sum: x: No such file"), nil)
+end)
+
 T.finish()
