@@ -82,4 +82,81 @@ T.test("imageFile builds only allow-listed names from valid ids", function()
   T.eq(pins.imageFile("../x", "png"), nil)
 end)
 
+local SHA = string.rep("ab", 32)
+
+local function image(id, ext)
+  return {
+    id = id,
+    kind = "image",
+    file = "images/" .. id .. "." .. ext,
+    mime = pins.EXT_MIME[ext],
+    size = 10,
+    sha256 = SHA,
+    created = 2,
+  }
+end
+
+local function doc(list)
+  return { version = 1, pins = list }
+end
+
+T.test("decode accepts a valid store and keeps the order", function()
+  local list, invalid = pins.decode(doc({ text(A, "a"), image(B, "png") }))
+  T.eq({ #list, invalid, list[1].id, list[2].id }, { 2, 0, A, B })
+  T.eq(list[2], image(B, "png"))
+end)
+
+T.test("decode accepts an empty list", function()
+  local list, invalid = pins.decode(doc({}))
+  T.eq({ #list, invalid }, { 0, 0 })
+end)
+
+T.test("decode rejects a wrong version or a non-list as fully corrupt", function()
+  T.eq(pins.decode({ version = 2, pins = {} }), nil)
+  T.eq(pins.decode({ version = 1, pins = "x" }), nil)
+  T.eq(pins.decode({ version = 1, pins = { a = 1 } }), nil)
+  T.eq(pins.decode("x"), nil)
+  T.eq(pins.decode(nil), nil)
+end)
+
+T.test("decode drops invalid records and counts them", function()
+  local escaping = image(B, "png")
+  escaping.file = "../../x.png"
+  local badId = text("../x", "x")
+  local badMime = image(C, "png")
+  badMime.mime = "image/jpeg"
+  local badSha = image("19b1bebd903-0000000d", "png")
+  badSha.sha256 = "zz"
+  local negSize = image("19b1bebd904-0000000e", "png")
+  negSize.size = -1
+  local badExt = image("19b1bebd905-0000000f", "png")
+  badExt.file = "images/19b1bebd905-0000000f.exe"
+  local noText = { id = "19b1bebd906-00000010", kind = "text", created = 1 }
+  local list, invalid = pins.decode(doc({
+    text(A, "ok"), escaping, badId, badMime, badSha, negSize, badExt, noText, "junk",
+  }))
+  T.eq({ #list, invalid, list[1].id }, { 1, 8, A })
+end)
+
+T.test("decode rejects duplicate ids, keeping the first", function()
+  local list, invalid = pins.decode(doc({ text(A, "one"), text(A, "two") }))
+  T.eq({ #list, invalid, list[1].text }, { 1, 1, "one" })
+end)
+
+T.test("decode ignores unknown fields and text pins carry no sha256", function()
+  local rec = text(A, "a")
+  rec.extra = "x"
+  rec.sha256 = SHA
+  local list = pins.decode(doc({ rec }))
+  T.eq(list[1], text(A, "a"))
+end)
+
+T.test("encode wraps a copy of the list with the version", function()
+  local list = { text(A, "a") }
+  local out = pins.encode(list)
+  T.eq(out, { version = 1, pins = { text(A, "a") } })
+  out.pins[1] = nil
+  T.eq(#list, 1)
+end)
+
 T.finish()

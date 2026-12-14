@@ -120,4 +120,85 @@ function M.remove(list, id)
   return out, removed
 end
 
+local function isHex64(s)
+  return type(s) == "string" and #s == 64 and s:find("^[0-9a-f]+$") ~= nil
+end
+
+local function decodeText(rec)
+  if type(rec.text) ~= "string" or type(rec.created) ~= "number" then
+    return nil
+  end
+  return { id = rec.id, kind = "text", text = rec.text, created = rec.created }
+end
+
+local function decodeImage(rec)
+  if type(rec.file) ~= "string" or type(rec.created) ~= "number" then
+    return nil
+  end
+  local ext = rec.file:match("%.(%a+)$")
+  if M.imageFile(rec.id, ext) ~= rec.file or rec.mime ~= M.EXT_MIME[ext] then
+    return nil
+  end
+  if not isHex64(rec.sha256) or type(rec.size) ~= "number" or rec.size < 0 or rec.size ~= math.floor(rec.size) then
+    return nil
+  end
+  return {
+    id = rec.id,
+    kind = "image",
+    file = rec.file,
+    mime = rec.mime,
+    size = rec.size,
+    sha256 = rec.sha256,
+    created = rec.created,
+  }
+end
+
+-- Strict single-record decode: nil for anything off-schema. Paths are never
+-- trusted: an image file must be exactly the canonical name for its id.
+local function decodeRecord(rec)
+  if type(rec) ~= "table" or not M.isValidId(rec.id) then
+    return nil
+  end
+  if rec.kind == "text" then
+    return decodeText(rec)
+  elseif rec.kind == "image" then
+    return decodeImage(rec)
+  end
+  return nil
+end
+
+local function isList(t)
+  local n = 0
+  for _ in pairs(t) do
+    n += 1
+  end
+  return n == #t
+end
+
+-- Returns (validList, invalidCount), or (nil, reason) when the whole document
+-- is unusable (wrong version, pins not a list).
+function M.decode(data)
+  if type(data) ~= "table" or data.version ~= M.VERSION then
+    return nil, "version"
+  end
+  if type(data.pins) ~= "table" or not isList(data.pins) then
+    return nil, "pins"
+  end
+  local out, seen, invalid = {}, {}, 0
+  for _, rec in ipairs(data.pins) do
+    local pin = decodeRecord(rec)
+    if pin == nil or seen[pin.id] then
+      invalid += 1
+    else
+      seen[pin.id] = true
+      table.insert(out, pin)
+    end
+  end
+  return out, invalid
+end
+
+function M.encode(list)
+  return { version = M.VERSION, pins = copy(list) }
+end
+
 return M
