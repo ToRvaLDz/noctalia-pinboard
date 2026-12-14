@@ -31,8 +31,7 @@
     "notes_placeholder": "NoteCards are coming soon",
     "notes_placeholder_hint": "The Bacheca of NoteCards lands in a later update.",
     "copy": "Copy",
-    "delete": "Delete",
-    "delete_tooltip": "Delete"
+    "delete": "Delete"
   },
   "settings": {
     "max_image_mb": {

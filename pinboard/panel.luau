@@ -278,7 +278,6 @@ local function pinRow(pin, draggable)
       variant = "ghost",
       width = 32,
       height = 32,
-      tooltip = tr("panel.delete_tooltip"),
       onClick = function()
         sendCmd("delete", id)
       end,
