@@ -14,7 +14,7 @@
 -- the comment says so. What it does not model: real thread interleaving, the
 -- 64-event mailbox, coalescing of calls other than `update`, the 25 ms call
 -- budget and the unhealthy state, the per-host cap on async file reads
--- (luau_host.cpp:80-90), and what a killed process left behind (a spec scripts
+-- (luau_host.cpp:75, 2900), and what a killed process left behind (a spec scripts
 -- that through the runner's effects).
 local FakeNc = require("./fake_nc")
 local Json = require("./fake_json")
