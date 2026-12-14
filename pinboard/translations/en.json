@@ -24,7 +24,7 @@
     "search_placeholder": "Search Fissati",
     "loading": "Loading Fissati…",
     "empty_title": "No Fissati yet",
-    "empty_hint": "Copy something, then press \"Pin current clipboard\" or right-click the bar widget.",
+    "empty_hint": "Copy something, then press \"Pin current clipboard\" or send the IPC `pin` event.",
     "no_match": "No Fissati match \"{query}\"",
     "no_match_hint": "Image Fissati are hidden while searching.",
     "no_wl_clipboard": "wl-clipboard is not installed: only text can be pinned and image Fissati can't be copied back. Install wl-clipboard to enable images.",
