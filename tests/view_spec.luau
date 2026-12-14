@@ -98,4 +98,14 @@ T.test("filter keeps the list order and never mutates the input", function()
   T.eq(idsOf(list), { "c", "a", "b" })
 end)
 
+
+T.test("dropSlots gives a before slot per row and an after slot for the last", function()
+  T.eq(view.dropSlots({ "a", "b", "c" }), { "before:a", "before:b", "before:c", "after:c" })
+  T.eq(view.dropSlots({ "a" }), { "before:a", "after:a" })
+end)
+
+T.test("dropSlots of an empty list has no slot", function()
+  T.eq(view.dropSlots({}), {})
+end)
+
 T.finish()

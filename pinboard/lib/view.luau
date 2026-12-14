@@ -61,4 +61,17 @@ function M.filter(pins, index, query)
   return out
 end
 
+-- Drop zone values around the rows: one gap before each row and one after the
+-- last, in the form pins.parseCommand reads as the move argument.
+function M.dropSlots(ids)
+  local slots = {}
+  for _, id in ipairs(ids) do
+    table.insert(slots, "before:" .. id)
+  end
+  if #ids > 0 then
+    table.insert(slots, "after:" .. ids[#ids])
+  end
+  return slots
+end
+
 return M
