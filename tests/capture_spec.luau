@@ -291,4 +291,193 @@ T.test("a source with no text/plain variant that offers a latin1-only plain text
   T.truthy(nc.runs[2].cmd:find("--type 'text/plain;charset=latin1'", 1, true))
 end)
 
+-- A failed capture must change nothing, leave no .incoming-* and free the queue.
+local function assertClean(d, nc, st, key)
+  T.eq({ st.list, d.published, incoming(nc), keys(nc) }, { {}, 0, {}, { key } })
+  local nextRan = false
+  d.queue:push(function(ctx)
+    nextRan = true
+    ctx.done()
+  end)
+  T.truthy(nextRan, "the next job runs")
+end
+
+-- Makes wl-paste answer with `result` (or refuse to start with false) for the
+-- command whose runs satisfy `match`.
+local function override(nc, match, result)
+  local base = nc.runner
+  nc.runner = function(cmd, self, timeout)
+    if match(cmd) then
+      return result
+    end
+    return base(cmd, self, timeout)
+  end
+end
+
+local TMP = D .. "/images/.incoming-"
+
+local function isList(cmd)
+  return type(cmd) == "table" and cmd[2] == "--list-types"
+end
+local function isPaste(cmd)
+  return type(cmd) == "string"
+end
+local function isSha(cmd)
+  return type(cmd) == "table" and cmd[1] == "sha256sum"
+end
+local function res(code, out, err, timedOut)
+  return { exitCode = code, stdout = out or "", stderr = err or "", timedOut = timedOut == true }
+end
+
+T.test("a list-types process that cannot start ends the job", function()
+  local d, nc, st = host()
+  override(nc, isList, false)
+  pin(d)
+  assertClean(d, nc, st, "notify.capture_failed")
+end)
+
+T.test("a list-types failure or timeout ends the job", function()
+  for _, r in ipairs({ res(1, "", "wl-paste: boom"), res(0, "text/plain", "", true) }) do
+    local d, nc, st = host()
+    override(nc, isList, r)
+    pin(d)
+    assertClean(d, nc, st, "notify.capture_failed")
+  end
+end)
+
+T.test("an empty clipboard is reported empty and creates nothing", function()
+  for _, r in ipairs({ res(1, "", "Nothing is copied\n"), res(0, "\n") }) do
+    local d, nc, st = host()
+    override(nc, isList, r)
+    pin(d)
+    assertClean(d, nc, st, "notify.empty")
+    T.eq(#nc.runs, 1)
+  end
+end)
+
+T.test("only unpinnable types are reported as such", function()
+  local d, nc, st = host({ offer = "application/x-foo\nTARGETS\n" })
+  pin(d)
+  assertClean(d, nc, st, "notify.nothing_pinnable")
+end)
+
+T.test("an image paste that fails, times out or cannot start ends the job cleanly", function()
+  for _, r in ipairs({ res(1, "", "wl-paste: boom"), res(0, "", "", true), false }) do
+    local d, nc, st = host()
+    nc.fs[TMP .. ID1] = "PNGDATA" -- a timed-out paste may still have written data
+    override(nc, isPaste, r)
+    pin(d)
+    assertClean(d, nc, st, "notify.capture_failed")
+  end
+end)
+
+T.test("a fileInfo error after the paste ends the job and removes the temp file", function()
+  local d, nc, st = host()
+  nc.failOn("info", ".incoming")
+  pin(d)
+  assertClean(d, nc, st, "notify.capture_failed")
+end)
+
+T.test("a sha256sum failure, timeout, bad output or refusal ends the job cleanly", function()
+  local good = fakeSha("PNGDATA") .. "  f\n"
+  for _, r in ipairs({ res(1, good, "boom"), res(0, good, "", true), res(0, "not a digest\n"), res(0, ""), false }) do
+    local d, nc, st = host()
+    override(nc, isSha, r)
+    pin(d)
+    assertClean(d, nc, st, "notify.capture_failed")
+  end
+end)
+
+T.test("a rename failure into images/ ends the job and removes the temp file", function()
+  local d, nc, st = host()
+  nc.failOn("rename", ".incoming-")
+  pin(d)
+  assertClean(d, nc, st, "notify.capture_failed")
+end)
+
+T.test("a text paste that fails or cannot start ends the job cleanly", function()
+  for _, r in ipairs({ res(1, "", "boom"), res(0, "", "", true), false }) do
+    local d, nc, st = host({ offer = "text/plain\n", payload = "x" })
+    nc.fs[TMP .. ID1 .. ".txt"] = "x"
+    override(nc, isPaste, r)
+    pin(d)
+    assertClean(d, nc, st, "notify.capture_failed")
+  end
+end)
+
+T.test("a text fileInfo or read failure ends the job and removes the temp file", function()
+  for _, op in ipairs({ "info", "read" }) do
+    local d, nc, st = host({ offer = "text/plain\n", payload = "x" })
+    nc.failOn(op, ".incoming")
+    pin(d)
+    assertClean(d, nc, st, "notify.capture_failed")
+  end
+end)
+
+T.test("without wl-paste the clipboardText fallback pins text and runs nothing", function()
+  local d, nc, st = host({ wlPaste = false })
+  nc.clipboard = "from fallback"
+  pin(d)
+  T.eq({ st.list[1].text, #nc.runs, d.published, keys(nc) }, { "from fallback", 0, 1, { "notify.no_wl_clipboard" } })
+end)
+
+T.test("the no-wl-clipboard notice shows once per service lifetime", function()
+  local d, nc = host({ wlPaste = false })
+  nc.clipboard = "one"
+  pin(d)
+  nc.clipboard = "two"
+  pin(d)
+  T.eq(keys(nc), { "notify.no_wl_clipboard" })
+end)
+
+T.test("the fallback applies the same text rules and dedup", function()
+  local d, nc, st = host({ wlPaste = false })
+  nc.clipboard = nil
+  pin(d)
+  nc.clipboard = "   "
+  pin(d)
+  nc.clipboard = string.rep("a", MIB + 1)
+  pin(d)
+  nc.clipboard = "\xff"
+  pin(d)
+  T.eq(keys(nc), { "notify.no_wl_clipboard", "notify.empty", "notify.empty", "notify.text_too_large", "notify.text_not_utf8" })
+  T.eq({ #st.list, d.published }, { 0, 0 })
+  nc.clipboard = "dup"
+  pin(d)
+  nc.clipboard = "other"
+  pin(d)
+  nc.clipboard = "dup"
+  pin(d)
+  T.eq({ #st.list, st.list[1].text, d.published }, { 2, "dup", 3 })
+end)
+
+T.test("a late callback after expire does nothing", function()
+  for _, stage in ipairs({ "list", "paste" }) do
+    local d, nc, st = host()
+    override(nc, stage == "list" and isList or isPaste, "hold")
+    pin(d)
+    nc.time += 70000
+    d.queue:expire()
+    local before = #nc.runs
+    nc.fs[TMP .. ID1] = "PNGDATA" -- what an unguarded callback would go on to read
+    nc.held(stage == "list" and res(0, "image/png\n") or res(0))
+    T.eq({ #nc.runs, st.list, d.published }, { before, {}, 0 })
+  end
+end)
+
+T.test("a deleted id in trashIds is never reused for a new pin", function()
+  local d, nc, st = host({ offer = "text/plain\n", payload = "x" })
+  st.trashIds[ID1] = true
+  pin(d)
+  T.eq(ids(st.list), { "19b1bebd900-00000002" })
+end)
+
+T.test("a live id is never reused either", function()
+  local d, nc, st = host({ offer = "text/plain\n", payload = "a" })
+  pin(d)
+  nc.payload = "b"
+  pin(d)
+  T.eq(ids(st.list), { "19b1bebd900-00000002", ID1 })
+end)
+
 T.finish()
