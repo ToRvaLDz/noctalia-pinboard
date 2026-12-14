@@ -97,6 +97,21 @@ function M.findSha(list, sha)
   return nil
 end
 
+-- Moves `id` next to `anchor` ("before" or "after"). Returns (newList,
+-- changed); an unknown id or anchor, or a drop that leaves the order as it
+-- was, returns an unchanged copy and false. The input is never mutated.
+function M.move(list, id, anchor, place)
+  local from, to = M.indexOf(list, id), M.indexOf(list, anchor)
+  if from == nil or to == nil or from == to then
+    return copy(list), false
+  end
+  local out = copy(list)
+  local pin = table.remove(out, from)
+  local at = M.indexOf(out, anchor)
+  table.insert(out, place == "after" and at + 1 or at, pin)
+  return out, M.indexOf(out, id) ~= from
+end
+
 function M.moveToTop(list, index)
   local out = copy(list)
   local pin = table.remove(out, index)

@@ -293,4 +293,51 @@ T.test("acceptSeq needs a src of at most 16 lowercase letters", function()
   end
 end)
 
+local function order(list)
+  local out = {}
+  for i, pin in ipairs(list) do
+    out[i] = pin.id
+  end
+  return out
+end
+
+local D = "19b1bebd903-0000000d"
+
+T.test("move places a pin before or after its anchor", function()
+  local list = { text(A, "a"), text(B, "b"), text(C, "c"), text(D, "d") }
+  local out, changed = pins.move(list, C, A, "before")
+  T.eq({ order(out), changed }, { { C, A, B, D }, true })
+  out, changed = pins.move(list, A, C, "after")
+  T.eq({ order(out), changed }, { { B, C, A, D }, true })
+  out, changed = pins.move(list, A, D, "after")
+  T.eq({ order(out), changed }, { { B, C, D, A }, true })
+  out, changed = pins.move(list, D, B, "before")
+  T.eq({ order(out), changed }, { { A, D, B, C }, true })
+end)
+
+T.test("move never mutates its input", function()
+  local list = { text(A, "a"), text(B, "b"), text(C, "c") }
+  pins.move(list, C, A, "before")
+  T.eq(order(list), { A, B, C })
+end)
+
+T.test("move reports a drop that leaves the order as unchanged", function()
+  local list = { text(A, "a"), text(B, "b"), text(C, "c") }
+  for _, case in ipairs({ { B, A, "after" }, { B, C, "before" }, { A, B, "before" }, { C, B, "after" } }) do
+    local out, changed = pins.move(list, case[1], case[2], case[3])
+    T.eq({ order(out), changed }, { { A, B, C }, false }, case[1] .. case[3])
+  end
+end)
+
+T.test("move with an unknown id or anchor returns an unchanged copy", function()
+  local list = { text(A, "a"), text(B, "b") }
+  local out, changed = pins.move(list, C, A, "before")
+  T.eq({ order(out), changed }, { { A, B }, false })
+  out, changed = pins.move(list, A, C, "after")
+  T.eq({ order(out), changed }, { { A, B }, false })
+  out, changed = pins.move(list, A, A, "after")
+  T.eq(changed, false)
+  T.truthy(out ~= list)
+end)
+
 T.finish()
