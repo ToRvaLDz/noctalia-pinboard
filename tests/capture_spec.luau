@@ -181,4 +181,114 @@ T.test("a zero-size image is reported empty and leaves nothing behind", function
   T.eq({ st.list, incoming(nc), keys(nc), d.published }, { {}, {}, { "notify.empty" }, 0 })
 end)
 
+local function setText(nc, text, offer)
+  nc.offer = offer or "text/plain;charset=utf-8\ntext/plain\n"
+  nc.payload = text
+end
+
+T.test("the same image again moves to the top with no new file and one publish", function()
+  local d, nc, st = host()
+  pin(d)
+  setText(nc, "hello")
+  pin(d)
+  nc.offer = "image/png\n"
+  nc.payload = "PNGDATA"
+  pin(d)
+  T.eq({ #st.list, st.list[1].kind, d.published }, { 2, "image", 3 })
+  T.eq(nc.names(D .. "/images"), { ID1 .. ".png" })
+  T.eq(incoming(nc), {})
+end)
+
+T.test("a duplicate already at the top still commits and publishes once", function()
+  local d, nc, st = host()
+  pin(d)
+  pin(d)
+  T.eq({ #st.list, d.published, incoming(nc) }, { 1, 2, {} })
+  T.eq(#pins.decode(nc.json.decode(nc.fs[D .. "/pins.json"])), 1)
+end)
+
+T.test("text is stored verbatim through the temp file, without a sha256", function()
+  local d, nc, st = host({ offer = "text/plain;charset=utf-8\ntext/plain\nimage/png\n", payload = "line\n" })
+  pin(d)
+  T.eq(st.list[1].text, "line\n")
+  T.eq(st.list[1].kind, "text")
+  T.eq(st.list[1].sha256, nil)
+  T.eq(d.published, 1)
+  T.eq(nc.runs[2].cmd, "exec wl-paste --no-newline --type 'text/plain;charset=utf-8' > '/d/images/.incoming-" .. ID1 .. ".txt'")
+  T.eq(nc.runs[2].timeout, 5000)
+  T.eq(#nc.runs, 2)
+end)
+
+T.test("the text temp file is removed on success", function()
+  local d, nc, st = host()
+  setText(nc, "hello")
+  pin(d)
+  T.eq({ #st.list, nc.names(D .. "/images"), nc.fs[D .. "/images/.incoming-" .. ID1 .. ".txt"] }, { 1, {}, nil })
+end)
+
+T.test("the text temp file is removed after a dedup hit", function()
+  local d, nc, st = host()
+  setText(nc, "hello")
+  pin(d)
+  pin(d)
+  T.eq({ #st.list, d.published, nc.names(D .. "/images") }, { 1, 2, {} })
+end)
+
+T.test("a duplicate text moves to the top; near-duplicates are distinct pins", function()
+  local d, nc, st = host()
+  for _, s in ipairs({ "hello", "hello\n", "Hello", "hello" }) do
+    setText(nc, s)
+    pin(d)
+  end
+  local texts = {}
+  for i, p in ipairs(st.list) do
+    texts[i] = p.text
+  end
+  T.eq(texts, { "hello", "Hello", "hello\n" })
+end)
+
+T.test("text keeps a trailing newline and non-ASCII exactly", function()
+  local d, nc, st = host()
+  setText(nc, "caffè ✓")
+  pin(d)
+  T.eq(st.list[1].text, "caffè ✓")
+end)
+
+T.test("text of exactly 1 MiB is accepted and one byte more is rejected", function()
+  local d, nc, st = host()
+  setText(nc, string.rep("a", MIB))
+  pin(d)
+  T.eq(#st.list, 1)
+  setText(nc, string.rep("b", MIB + 1))
+  pin(d)
+  T.eq({ #st.list, keys(nc), nc.names(D .. "/images") }, { 1, { "notify.text_too_large" }, {} })
+end)
+
+T.test("invalid UTF-8 text is rejected and leaves no file", function()
+  local d, nc, st = host()
+  setText(nc, "\xff\xfe")
+  pin(d)
+  T.eq({ #st.list, keys(nc), nc.names(D .. "/images"), d.published }, { 0, { "notify.text_not_utf8" }, {}, 0 })
+end)
+
+T.test("whitespace-only text is reported empty", function()
+  local d, nc, st = host()
+  setText(nc, " \n\t ")
+  pin(d)
+  T.eq({ #st.list, keys(nc), nc.names(D .. "/images") }, { 0, { "notify.empty" }, {} })
+end)
+
+T.test("text wins over an image offered by the same source", function()
+  local d, nc, st = host({ offer = "image/png\ntext/plain\n", payload = "words" })
+  pin(d)
+  T.eq({ st.list[1].kind, st.list[1].text }, { "text", "words" })
+end)
+
+T.test("a source with no text/plain variant that offers a latin1-only plain text still pastes it", function()
+  local d, nc, st = host({ offer = "text/plain;charset=latin1\n", payload = "abc" })
+  pin(d)
+  T.eq(st.list[1].text, "abc")
+  T.truthy(nc.runs[2].cmd:find("--type 'text/plain;charset=latin1'", 1, true))
+end)
+
 T.finish()
