@@ -26,8 +26,9 @@ function M.new()
   }
 
   -- Failure injection: ops are read, write, rename, remove, info, list, mkdir.
-  function nc.failOn(op, pattern)
-    table.insert(nc.rules, { op = op, pattern = pattern })
+  -- skip: how many matching calls succeed before the rule starts failing.
+  function nc.failOn(op, pattern, skip)
+    table.insert(nc.rules, { op = op, pattern = pattern, skip = skip or 0 })
   end
   function nc.clearFailures()
     nc.rules = {}
@@ -35,6 +36,10 @@ function M.new()
   local function fails(op, path)
     for _, rule in ipairs(nc.rules) do
       if rule.op == op and path:find(rule.pattern, 1, true) then
+        if rule.skip > 0 then
+          rule.skip -= 1
+          return false
+        end
         return true
       end
     end
@@ -60,7 +65,7 @@ function M.new()
     return true, nil
   end
   function nc.renameFile(from, to)
-    if fails("rename", from) or fails("rename", to) or nc.fs[from] == nil then
+    if fails("rename", from .. " " .. to) or nc.fs[from] == nil then
       return false, "cannot rename " .. from
     end
     nc.fs[to] = nc.fs[from]

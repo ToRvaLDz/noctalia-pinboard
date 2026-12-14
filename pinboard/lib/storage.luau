@@ -97,6 +97,26 @@ function M:removeAll(rel, names)
   end
 end
 
+-- Moves staged images of still-listed pins back before the purge. A restore
+-- that fails is protected: the pin counts as present and its staged file is
+-- not purged. Returns the images listing (a new table) with the restored names.
+function M:restoreStaged(list, trash, images, protected)
+  local nc = self.deps.nc
+  local out = {}
+  for _, name in ipairs(images or {}) do
+    table.insert(out, name)
+  end
+  for _, name in ipairs(self.deps.pins.restorable(list, trash)) do
+    local ok, err = nc.renameFile(self:path("trash/" .. name), self:path("images/" .. name))
+    if not ok then
+      self.deps.log("restore failed: " .. tostring(err))
+      protected[name] = true
+    end
+    table.insert(out, name)
+  end
+  return images ~= nil and out or nil
+end
+
 -- Last step of the startup job: reconcile with the disk and clean up. Image
 -- files and trash entries are only deleted when the listing that justifies it
 -- succeeded.
@@ -104,6 +124,10 @@ function M:startup(list)
   local nc, pins = self.deps.nc, self.deps.pins
   local images = nc.listDir(self:path("images"))
   local trash = nc.listDir(self:path("trash"))
+  local protected = {}
+  if trash ~= nil then
+    images = self:restoreStaged(list, trash, images, protected)
+  end
   local changed = false
   if images ~= nil then
     local removed
@@ -116,7 +140,13 @@ function M:startup(list)
     self.deps.log("images listing failed: skipping reconcile and orphan removal")
   end
   if trash ~= nil then
-    self:removeAll("trash", trash)
+    local purge = {}
+    for _, name in ipairs(trash) do
+      if not protected[name] then
+        table.insert(purge, name)
+      end
+    end
+    self:removeAll("trash", purge)
   end
   self.trashIds = {}
   if (changed or self.dirty) and self.pendingBackup == nil then
@@ -146,6 +176,63 @@ function M:quarantine(contents, valid, partial)
     self.dirty = true
   end
   return valid
+end
+
+-- Delete with pins.json as the commit point: stage trash/<id>.json (and the
+-- image), save the list without the pin, then swap memory. Returns "deleted",
+-- "missing" or "failed"; a failed attempt rolls back in reverse order.
+function M:deletePin(id)
+  local pins = self.deps.pins
+  local index = pins.indexOf(self.list, id)
+  if index == nil then
+    return "missing"
+  end
+  local pin = self.list[index]
+  self.trashIds[id] = true
+  local staged = self:stage(pin)
+  if staged ~= nil and self:save(pins.remove(self.list, id)) then
+    self.list = pins.remove(self.list, id)
+    self.dirty = false
+    return "deleted"
+  end
+  self:rollback(pin, staged)
+  return "failed"
+end
+
+-- Steps 1 and 2 of a delete. Returns { json = true, image = bool } or nil.
+function M:stage(pin)
+  local nc = self.deps.nc
+  local jsonPath = self:path("trash/" .. pin.id .. ".json")
+  if not nc.writeFile(jsonPath, nc.json.encode(pin)) then
+    return nil
+  end
+  if pin.kind == "image" then
+    local base = pin.file:match("[^/]+$")
+    local ok = nc.renameFile(self:path(pin.file), self:path("trash/" .. base))
+    if not ok then
+      nc.removeFile(jsonPath)
+      return nil
+    end
+    return { image = base }
+  end
+  return {}
+end
+
+function M:rollback(pin, staged)
+  local nc = self.deps.nc
+  self.deps.notify("notify.delete_failed", nil, true)
+  if staged ~= nil and staged.image ~= nil then
+    local ok = nc.renameFile(self:path("trash/" .. staged.image), self:path(pin.file))
+    if not ok then
+      -- the id stays reserved; the next start restores the image
+      self.deps.log("rollback failed for " .. pin.id)
+      return
+    end
+  end
+  if staged ~= nil then
+    nc.removeFile(self:path("trash/" .. pin.id .. ".json"))
+  end
+  self.trashIds[pin.id] = nil
 end
 
 function M:decodeStore(contents)
