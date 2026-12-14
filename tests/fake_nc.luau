@@ -1,0 +1,157 @@
+--!nonstrict
+-- In-memory stand-in for the host `noctalia` global, with injectable failures
+-- and a scripted runAsync. Only what the pinboard libs call is implemented.
+local json = require("./fake_json")
+
+local M = {}
+
+local function parentOf(path)
+  return path:match("^(.*)/[^/]+$")
+end
+
+function M.new()
+  local nc = {
+    fs = {}, -- path -> bytes
+    dirs = {}, -- path -> true
+    notes = {}, -- { key, subst, err } recorded by the notify dependency
+    logs = {},
+    runs = {}, -- every runAsync: { cmd, timeout }
+    config = {},
+    commands = { ["wl-paste"] = true, sha256sum = true },
+    clipboard = nil, -- clipboardText() result
+    time = 1765700000000,
+    rules = {},
+    runner = nil, -- function(cmd, nc, timeoutMs) -> result | false | "hold" | nil
+    held = nil, -- callback kept by a "hold" run
+  }
+
+  -- Failure injection: ops are read, write, rename, remove, info, list, mkdir.
+  function nc.failOn(op, pattern)
+    table.insert(nc.rules, { op = op, pattern = pattern })
+  end
+  function nc.clearFailures()
+    nc.rules = {}
+  end
+  local function fails(op, path)
+    for _, rule in ipairs(nc.rules) do
+      if rule.op == op and path:find(rule.pattern, 1, true) then
+        return true
+      end
+    end
+    return false
+  end
+
+  function nc.readFile(path)
+    if fails("read", path) or nc.fs[path] == nil then
+      return nil, "cannot read " .. path
+    end
+    return nc.fs[path], nil
+  end
+  function nc.readFileAsync(path, cb)
+    local contents, err = nc.readFile(path)
+    cb(contents, err)
+    return true
+  end
+  function nc.writeFile(path, contents)
+    if fails("write", path) then
+      return false, "injected write failure"
+    end
+    nc.fs[path] = contents
+    return true, nil
+  end
+  function nc.renameFile(from, to)
+    if fails("rename", from) or fails("rename", to) or nc.fs[from] == nil then
+      return false, "cannot rename " .. from
+    end
+    nc.fs[to] = nc.fs[from]
+    nc.fs[from] = nil
+    return true, nil
+  end
+  function nc.removeFile(path)
+    if fails("remove", path) or nc.fs[path] == nil then
+      return false, "cannot remove " .. path
+    end
+    nc.fs[path] = nil
+    return true, nil
+  end
+  function nc.fileExists(path)
+    return nc.fs[path] ~= nil or nc.dirs[path] == true
+  end
+  function nc.fileInfo(path)
+    if fails("info", path) or nc.fs[path] == nil then
+      return nil, "cannot stat " .. path
+    end
+    return { size = #nc.fs[path], mtime = 0, isDir = false }, nil
+  end
+  function nc.listDir(path)
+    if fails("list", path) or not nc.dirs[path] then
+      return nil, "cannot list " .. path
+    end
+    local names = {}
+    for p in pairs(nc.fs) do
+      if parentOf(p) == path then
+        table.insert(names, p:match("[^/]+$"))
+      end
+    end
+    table.sort(names)
+    return names, nil
+  end
+  function nc.mkdirAll(path)
+    if fails("mkdir", path) then
+      return false, "injected mkdir failure"
+    end
+    nc.dirs[path] = true
+    return true, nil
+  end
+
+  nc.json = { encode = json.encode, decode = json.decode }
+  function nc.commandExists(name)
+    return nc.commands[name] == true
+  end
+  function nc.clipboardText()
+    return nc.clipboard
+  end
+  function nc.getConfig(key)
+    return nc.config[key]
+  end
+  function nc.nowMs()
+    return nc.time
+  end
+  function nc.log(msg)
+    table.insert(nc.logs, msg)
+  end
+
+  -- The scripted process runner. A runner returns a result table, false (could
+  -- not start), "hold" (callback kept in nc.held for the test to fire) or nil.
+  function nc.runAsync(cmd, onResult, timeoutMs)
+    table.insert(nc.runs, { cmd = cmd, timeout = timeoutMs })
+    local result = { exitCode = 0, stdout = "", stderr = "", timedOut = false }
+    if nc.runner ~= nil then
+      local r = nc.runner(cmd, nc, timeoutMs)
+      if r == false then
+        return false
+      elseif r == "hold" then
+        nc.held = onResult
+        return true
+      elseif r ~= nil then
+        result = r
+      end
+    end
+    onResult(result)
+    return true
+  end
+
+  -- Dependencies handed to the libs.
+  function nc.notify(key, subst, isError)
+    table.insert(nc.notes, { key = key, subst = subst, err = isError == true })
+  end
+
+  -- Names (not paths) of the files directly inside a directory.
+  function nc.names(dir)
+    return nc.listDir(dir) or {}
+  end
+
+  return nc
+end
+
+return M
