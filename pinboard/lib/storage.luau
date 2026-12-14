@@ -202,6 +202,7 @@ function M:deletePin(id)
     return "missing"
   end
   local pin = self.list[index]
+  local wasReserved = self.trashIds[id] == true
   self.trashIds[id] = true
   local staged = self:stage(pin)
   if staged ~= nil and self:save(pins.remove(self.list, id)) then
@@ -209,7 +210,7 @@ function M:deletePin(id)
     self.dirty = false
     return "deleted"
   end
-  self:rollback(pin, staged)
+  self:rollback(pin, staged, wasReserved)
   return "failed"
 end
 
@@ -232,7 +233,9 @@ function M:stage(pin)
   return {}
 end
 
-function M:rollback(pin, staged)
+-- wasReserved: the id was already staged by an earlier failed delete, whose
+-- image may still sit in trash/; a rollback that moved nothing keeps that.
+function M:rollback(pin, staged, wasReserved)
   local nc = self.deps.nc
   self.deps.notify("notify.delete_failed", nil, true)
   if staged ~= nil and staged.image ~= nil then
@@ -246,7 +249,9 @@ function M:rollback(pin, staged)
   if staged ~= nil then
     nc.removeFile(self:path("trash/" .. pin.id .. ".json"))
   end
-  self.trashIds[pin.id] = nil
+  if staged ~= nil or not wasReserved then
+    self.trashIds[pin.id] = nil
+  end
 end
 
 function M:decodeStore(contents)

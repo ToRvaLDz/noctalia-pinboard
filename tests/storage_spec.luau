@@ -444,6 +444,21 @@ T.test("a partly invalid load keeps staged trash images too", function()
   T.eq(trashNames(nc), { C .. ".png" })
 end)
 
+T.test("a repeated delete after a failed rollback keeps the id reserved", function()
+  local nc, st = setup({ image(B, "png") })
+  put(nc, "images/" .. B .. ".png", "img")
+  runLoad(st, nc)
+  nc.failOn("write", "pins.json.tmp")
+  nc.failOn("rename", ".png", 1) -- the first delete stages, its rename back fails
+  T.eq(st:deletePin(B), "failed")
+  T.eq(trashNames(nc), { B .. ".json", B .. ".png" })
+  -- second attempt: the image is not in images/ any more, staging fails
+  T.eq(st:deletePin(B), "failed")
+  T.eq(st.trashIds, { [B] = true })
+  T.truthy(nc.fs[D .. "/trash/" .. B .. ".png"])
+  T.truthy(pins.takenSet(st.list, st.trashIds)[B])
+end)
+
 T.test("recovery (a): only the json is staged and the pin is listed", function()
   local nc, st = setup({ text(A, "a") })
   put(nc, "trash/" .. A .. ".json")
