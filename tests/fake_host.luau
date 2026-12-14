@@ -1,14 +1,1165 @@
 --!nonstrict
--- Stub: the fake Noctalia host lands with the next commit. Every entry point
--- raises, so host_rules_spec.luau is red until the real one replaces this.
-local M = {}
+-- A fake Noctalia host that runs the real service.luau and panel.luau.
+--
+-- Each entry is compiled with loadstring and given a private env (setfenv)
+-- holding a fake `noctalia`, `ui`, `panel` and `require`, so the entry runs
+-- unchanged. Several runtimes share one plugin: one state store, one clock,
+-- one disk (tests/fake_nc.luau), one set of process, notification and
+-- clipboard records. Time only moves through h:advance, and nothing runs
+-- except inside h:drain: a callback never fires inline.
+--
+-- Every faked rule is read from noctalia-v5 at tag v5.7.0 and cited as
+-- <file>:<line> (git -C noctalia-v5 show v5.7.0:<file>); a host upgrade means
+-- rechecking the cited lines. Where the fake differs from the host on purpose
+-- the comment says so. What it does not model: real thread interleaving, the
+-- 64-event mailbox, coalescing of calls other than `update`, the 25 ms call
+-- budget and the unhealthy state, the per-host cap on async file reads
+-- (luau_host.cpp:80-90), and what a killed process left behind (a spec scripts
+-- that through the runner's effects).
+local FakeNc = require("./fake_nc")
+local Json = require("./fake_json")
+local FakeUi = require("./fake_ui")
 
-function M.args(...)
-  error("fake host: not implemented", 2)
+local M = {}
+M.__index = M
+
+local MISSING = "entry sources missing: run tests/run.sh"
+
+-- luau_host.cpp:69-71 (timeout range), 73-74 (caps).
+local MIN_TIMEOUT_MS = 50
+local MAX_TIMEOUT_MS = 60000
+local DEFAULT_TIMEOUT_MS = 5000
+local MAX_PENDING_PER_RUNTIME = 8
+local MAX_PROCESSES = 32
+-- A host call that goes beyond this many events in one drain is a loop.
+local MAX_DRAIN_EVENTS = 1000
+
+-- notification_manager.h:35, luau_host.cpp:88-90, plugin_bindings.cpp:707-711.
+local MAX_NOTIFY_ACTIONS = 6
+local MAX_ID_BYTES = 128
+local MAX_LABEL_BYTES = 512
+local MAX_CALLBACK_BYTES = 128
+local MAX_MENU_ITEMS = 64
+
+-- The globals a Luau plugin sees besides the host's own.
+local STD = {
+  "assert", "error", "getmetatable", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget", "rawlen", "rawset",
+  "select", "setmetatable", "tonumber", "tostring", "type", "typeof", "xpcall", "string", "table", "math", "utf8",
+  "bit32", "coroutine", "buffer",
+}
+
+-- noctalia members that read as nil on purpose. clipboardHistory is not a
+-- v5.7.0 binding; the history pane (#20) treats nil as "unavailable".
+local NIL_MEMBERS = { clipboardHistory = true }
+
+local RESULT_DEFAULTS = {
+  exitCode = 0,
+  stdout = "",
+  stderr = "",
+  timedOut = false,
+  stdoutTruncated = false,
+  stderrTruncated = false,
+}
+
+local function copyMap(t)
+  local out = {}
+  for k, v in pairs(t) do
+    out[k] = v
+  end
+  return out
 end
 
+local function parentOf(path)
+  return path:match("^(.*)/[^/]+$")
+end
+
+-- Marks a directory and every ancestor (std::filesystem::create_directories).
+local function markDirs(dirs, path)
+  local cur = ""
+  for segment in path:gmatch("[^/]+") do
+    cur = cur .. "/" .. segment
+    dirs[cur] = true
+  end
+end
+
+-- Entries ---------------------------------------------------------------
+
+-- The entries the runner passes on the command line: -a service <src> panel
+-- <src>. A bare `luau tests/host_*_spec.luau` has none and fails right here.
+function M.args(...)
+  local args = { ... }
+  local entries = {}
+  for i = 1, #args, 2 do
+    local name, src = args[i], args[i + 1]
+    if type(name) == "string" and type(src) == "string" then
+      entries[name] = {
+        src = src,
+        kind = name == "panel" and "panel" or "service",
+        chunk = "@pinboard/" .. name .. ".luau",
+      }
+    end
+  end
+  if next(entries) == nil then
+    error(MISSING, 2)
+  end
+  return entries
+end
+
+-- entries: name -> { src, kind = "service" | "panel", chunk }.
 function M.new(entries)
-  error("fake host: not implemented", 2)
+  if type(entries) ~= "table" or next(entries) == nil then
+    error(MISSING, 2)
+  end
+  local self = setmetatable({
+    entries = entries,
+    nc = FakeNc.new(), -- disk, failure injection, clock, commands, clipboard
+    runtimes = {},
+    order = {},
+    rr = 0,
+    state = {}, -- key -> JSON text (R1)
+    watchers = {}, -- key -> list of { rt, hostId, cb }
+    procs = {}, -- processes that have not been delivered yet
+    inflight = 0, -- processes in flight across the plugin (R4)
+    nextHostId = 1000,
+    runner = nil, -- function(cmd, fs, timeoutMs) -> result | false | "hold" | { hang = true }
+    runs = {}, -- every runAsync call, started or refused
+    fileOps = {}, -- ordered { op, path, to?, ok } of every mutating file call (R10)
+    notes = {}, -- every notification shown
+    copies = {}, -- every successful copyToClipboard
+    warnings = {},
+    violations = {}, -- host contract errors, re-raised by the next drain
+    lastSubst = {},
+    clipboardOk = true,
+    dataDir = "/data/torvaldz/pinboard",
+    settings = { max_image_mb = 10 }, -- plugin.toml [[setting]] defaults
+    config = {},
+  }, M)
+  self.nc.commands["wl-copy"] = true
+  return self
+end
+
+-- Contract violations -------------------------------------------------------
+
+-- A host call the real host rejects (luaL_error): raised into the entry, and
+-- recorded, because an entry's pcall (the job queue wraps every job in one)
+-- would swallow it. h:drain raises whatever is still recorded.
+local function violation(h, msg)
+  table.insert(h.violations, msg)
+  error(msg, 3)
+end
+
+function M:takeViolations()
+  local list = self.violations
+  self.violations = {}
+  return list
+end
+
+function M:_assertClean()
+  if #self.violations > 0 then
+    local list = self:takeViolations()
+    error("host contract violations:\n  " .. table.concat(list, "\n  "), 0)
+  end
+end
+
+-- Runtime ---------------------------------------------------------------
+
+local Runtime = {}
+Runtime.__index = Runtime
+
+function Runtime:post(fn, opts)
+  table.insert(self.mailbox, {
+    fn = fn,
+    hostId = opts ~= nil and opts.hostId or self.hostId,
+    pointer = opts ~= nil and opts.pointer == true,
+  })
+end
+
+-- A panel close is a request; the panel closes after the call and onClose is
+-- enqueued next (plugin_bindings.cpp:700-704, plugin_panel.cpp:283-286).
+function Runtime:_applyClose()
+  if not self.closeRequested then
+    return
+  end
+  self.closeRequested = false
+  if self.isOpen then
+    self.isOpen = false
+    self:post(function()
+      local onClose = self.env.onClose
+      if type(onClose) == "function" then
+        onClose()
+      end
+    end)
+  end
+end
+
+-- One event. A result or event of an older VM carries the old hostId and
+-- reaches no callback (script_runtime.cpp:774-791). An error is re-raised to
+-- the spec, which is stricter than the host (it logs and carries on).
+function Runtime:_runOne()
+  local ev = table.remove(self.mailbox, 1)
+  if ev.hostId ~= self.hostId then
+    return
+  end
+  self.pointer = ev.pointer
+  local ok, err = pcall(ev.fn)
+  self.pointer = false
+  self:_applyClose()
+  if not ok then
+    error(err, 0)
+  end
+end
+
+-- Calls a global of the current VM now, outside the mailbox.
+function Runtime:call(name, ...)
+  local fn = self.env[name]
+  if type(fn) ~= "function" then
+    error("no global function " .. tostring(name), 2)
+  end
+  return fn(...)
+end
+
+-- An IPC message: onIpc(event, payload) (the entries read payload as text).
+function Runtime:ipc(event, payload)
+  self:post(function()
+    self:call("onIpc", event, payload or "")
+  end)
+end
+
+-- The host's update timer. An update already queued absorbs the next one
+-- (script_runtime.cpp:495-503).
+function Runtime:tick()
+  if type(self.env.update) ~= "function" or self.updateQueued then
+    return
+  end
+  self.updateQueued = true
+  self:post(function()
+    self.updateQueued = false
+    local update = self.env.update
+    if type(update) == "function" then
+      update()
+    end
+  end)
+end
+
+-- Opening the panel enqueues onOpen(context), "" when there is none
+-- (plugin_panel.cpp:260-263, 570).
+function Runtime:open(context)
+  local given = context or ""
+  self.isOpen = true
+  self.openGen += 1
+  self.openContext = given
+  self:post(function()
+    local onOpen = self.env.onOpen
+    if type(onOpen) == "function" then
+      onOpen(given)
+    end
+  end)
+end
+
+-- Chooses an item of the open context menu. The click is ignored unless the
+-- panel is open and still in the open generation that showed the menu
+-- (plugin_panel.cpp:454-471); otherwise onActivate(itemId, context?) is
+-- enqueued, found by name in the current VM.
+function Runtime:menu(itemId)
+  local menu = self.menuRequest
+  if menu == nil then
+    error("no context menu was opened", 2)
+  end
+  local known = false
+  for _, item in ipairs(menu.items) do
+    known = known or item.id == itemId
+  end
+  if not known then
+    error("the menu has no item '" .. tostring(itemId) .. "'", 2)
+  end
+  if not self.isOpen or menu.openGen ~= self.openGen then
+    return
+  end
+  self:post(function()
+    local fn = self.env[menu.onActivate]
+    if type(fn) ~= "function" then
+      error("context menu: no global function " .. menu.onActivate)
+    end
+    if menu.context ~= nil then
+      fn(itemId, menu.context)
+    else
+      fn(itemId)
+    end
+  end)
+end
+
+function Runtime:click(key)
+  self.drv.click(key)
+end
+
+function Runtime:rightClick(key)
+  self.drv.rightClick(key)
+end
+
+function Runtime:type(key, text)
+  self.drv.type(key, text)
+end
+
+function Runtime:drag(sourceKey, zoneKey)
+  self.drv.drag(sourceKey, zoneKey)
+end
+
+-- The node with this key in the last rendered tree, as the host reads it.
+function Runtime:find(key)
+  return self.ui ~= nil and self.ui.byKey[key] or nil
+end
+
+-- Keys in tree order, optionally only those starting with `prefix`.
+function Runtime:keys(prefix)
+  local out = {}
+  for _, key in ipairs(self.ui ~= nil and self.ui.keys or {}) do
+    if prefix == nil or key:sub(1, #prefix) == prefix then
+      table.insert(out, key)
+    end
+  end
+  return out
+end
+
+-- The text of every label in the last rendered tree, in tree order.
+function Runtime:texts()
+  local out = {}
+  local function walk(node)
+    if node.type == "label" and node.props.text ~= nil then
+      table.insert(out, node.props.text)
+    end
+    for _, child in ipairs(node.children) do
+      walk(child)
+    end
+  end
+  if self.ui ~= nil and self.ui.root ~= nil then
+    walk(self.ui.root)
+  end
+  return out
+end
+
+-- The noctalia table ---------------------------------------------------
+
+local function requiredString(h, value, maxBytes, api, what)
+  if type(value) ~= "string" or #value == 0 or #value > maxBytes then
+    violation(h, string.format("%s: %s must contain 1..%d bytes", api, what, maxBytes))
+  end
+  return value
+end
+
+local function checkContext(h, context, api)
+  local t = type(context)
+  if t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" then
+    violation(h, api .. ": options.context must be a string, number, boolean, or nil")
+  end
+end
+
+-- R6 notify / notifyError options (luau_host.cpp:877-942).
+local function readNotifyOptions(h, options, api)
+  if options == nil then
+    return nil
+  end
+  if type(options) ~= "table" then
+    violation(h, api .. ": bad argument #3 (table expected)")
+  end
+  local actions = type(options.actions) == "table" and options.actions or {}
+  local count = #actions
+  if count < 1 or count > MAX_NOTIFY_ACTIONS then
+    violation(h, string.format("%s: options.actions must be an array of 1..%d actions", api, MAX_NOTIFY_ACTIONS))
+  end
+  local out, seen = { actions = {} }, {}
+  for i = 1, count do
+    local action = actions[i]
+    if type(action) ~= "table" then
+      violation(h, string.format("%s: actions[%d] must be a table", api, i))
+    end
+    local id = requiredString(h, action.id, MAX_ID_BYTES, api, string.format("actions[%d].id", i))
+    if id == "inline-reply" then
+      violation(h, string.format('%s: actions[%d].id "inline-reply" is reserved', api, i))
+    end
+    if seen[id] then
+      violation(h, string.format('%s: duplicate action id "%s"', api, id))
+    end
+    seen[id] = true
+    local label = requiredString(h, action.label, MAX_LABEL_BYTES, api, string.format("actions[%d].label", i))
+    table.insert(out.actions, { id = id, label = label })
+  end
+  out.onAction = requiredString(h, options.onAction, MAX_CALLBACK_BYTES, api, "options.onAction")
+  checkContext(h, options.context, api)
+  out.context = options.context
+  return out
+end
+
+-- panel.openContextMenu (plugin_bindings.cpp:735-859): returns false without a
+-- pointer context, which only a pointer-driven callback has (848-854).
+local function openContextMenu(h, rt, request)
+  local api = "panel.openContextMenu"
+  if type(request) ~= "table" then
+    violation(h, api .. ": bad argument #1 (table expected)")
+  end
+  if type(request.onActivate) ~= "string" then
+    violation(h, api .. ": onActivate must be a string")
+  end
+  requiredString(h, request.onActivate, MAX_CALLBACK_BYTES, api, "onActivate")
+  local t = type(request.context)
+  if t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" then
+    violation(h, api .. ": context must be a string, number, boolean, or nil")
+  end
+  if type(request.items) ~= "table" then
+    violation(h, api .. ": items must be an array")
+  end
+  if #request.items < 1 or #request.items > MAX_MENU_ITEMS then
+    violation(h, string.format("%s: items must contain 1..%d entries", api, MAX_MENU_ITEMS))
+  end
+  local items, ids, actionable = {}, {}, false
+  for i, item in ipairs(request.items) do
+    if type(item) ~= "table" then
+      violation(h, string.format("%s: items[%d] must be a table", api, i))
+    end
+    if item.kind == nil or item.kind == "item" then
+      local id = requiredString(h, item.id, MAX_ID_BYTES, api, string.format("items[%d].id", i))
+      requiredString(h, item.label, MAX_LABEL_BYTES, api, string.format("items[%d].label", i))
+      if ids[id] then
+        violation(h, string.format("%s: duplicate item id '%s'", api, id))
+      end
+      ids[id] = true
+      actionable = actionable or item.enabled ~= false
+      table.insert(items, { id = id, label = item.label })
+    end
+  end
+  if not actionable then
+    violation(h, api .. ": items must contain at least one enabled action")
+  end
+  if not rt.pointer then
+    return false
+  end
+  rt.menuRequest = {
+    items = items,
+    onActivate = request.onActivate,
+    context = request.context,
+    openGen = rt.openGen,
+  }
+  return true
+end
+
+-- The process half of runAsync (luau_host.cpp:300-337, 2857-2897).
+local function clampTimeout(timeout)
+  if type(timeout) ~= "number" or timeout ~= timeout or timeout == math.huge or timeout == -math.huge then
+    return DEFAULT_TIMEOUT_MS
+  end
+  return math.floor(math.max(MIN_TIMEOUT_MS, math.min(MAX_TIMEOUT_MS, timeout)))
+end
+
+local function argvOf(h, cmd)
+  if type(cmd) == "string" then
+    -- a string runs through /bin/sh -c (302-307); an empty one has no argv
+    return #cmd > 0 and { "/bin/sh", "-c", cmd } or {}
+  elseif type(cmd) == "table" then
+    local argv = {}
+    for _, part in ipairs(cmd) do
+      if type(part) ~= "string" then
+        violation(h, "noctalia.runAsync: argv entries must be strings")
+      end
+      table.insert(argv, part)
+    end
+    return argv
+  end
+  violation(h, "bad argument #1 to 'runAsync' (expected a shell command string or argv table)")
+end
+
+local function startProcess(h, rt, hostId, cmd, cb, timeout)
+  local argv = argvOf(h, cmd)
+  if cb == nil then
+    -- detached: true or false, never a callback, no slot (314-318). The runner
+    -- is not consulted; no entry uses this form.
+    table.insert(h.runs, { cmd = cmd, argv = argv, detached = true, rt = rt.name })
+    return #argv > 0 and argv[1] ~= ""
+  end
+  if type(cb) ~= "function" then
+    violation(h, "bad argument #2 to 'runAsync' (function expected)")
+  end
+  local ms = clampTimeout(timeout)
+  local run = { cmd = cmd, argv = argv, timeout = ms, rt = rt.name, started = false }
+  table.insert(h.runs, run)
+  -- the two caps, at two scopes: callbacks pending in this runtime (2861), and
+  -- processes alive across the plugin (2865-2874)
+  if #argv == 0 or argv[1] == "" or rt.pending >= MAX_PENDING_PER_RUNTIME or h.inflight >= MAX_PROCESSES then
+    return false
+  end
+  local script = nil
+  if h.runner ~= nil then
+    script = h.runner(cmd, h.nc, ms)
+  end
+  if script == false then
+    return false -- could not start
+  end
+  run.started = true
+  rt.pending += 1
+  h.inflight += 1
+  local now = h.nc.time
+  local proc = { rt = rt, hostId = hostId, cb = cb, deadline = now + ms }
+  if script == "hold" then
+    proc.kind = "hold"
+  elseif type(script) == "table" and script.hang then
+    -- R5: ended when the clock reaches the deadline, see M:_expireHangs
+    proc.kind = "hang"
+    proc.effects = script.effects
+  else
+    proc.kind = "run"
+    proc.ready = true
+    proc.effects = type(script) == "table" and script.effects or nil
+    proc.result = M.result(script)
+  end
+  table.insert(h.procs, proc)
+  return true
+end
+
+-- The result table the callback gets (luau_host.cpp:3539-3545); `partial`
+-- overrides the defaults, scripting keys are dropped.
+function M.result(partial)
+  local out = copyMap(RESULT_DEFAULTS)
+  for k, v in pairs(type(partial) == "table" and partial or {}) do
+    if k ~= "effects" and k ~= "hang" then
+      out[k] = v
+    end
+  end
+  return out
+end
+
+-- Delivers every process that has ended. The effects ran at exit; the process
+-- count drops now (process.cpp exit, luau_host.cpp:2887); the callback is only
+-- enqueued, and its runtime slot frees when it runs (3530). A result of an old
+-- VM reaches no callback, yet it still ended and counted (script_runtime.cpp
+-- :775-777; luau_host.cpp:2884-2889: a reload kills no process).
+function M:settle()
+  local i = 1
+  while i <= #self.procs do
+    local proc = self.procs[i]
+    if proc.ready then
+      table.remove(self.procs, i)
+      if proc.effects ~= nil then
+        proc.effects(self.nc)
+      end
+      self.inflight -= 1
+      local rt = proc.rt
+      if rt.hostId == proc.hostId then
+        rt:post(function()
+          rt.pending -= 1
+          proc.cb(proc.result)
+        end, { hostId = proc.hostId })
+      end
+    else
+      i += 1
+    end
+  end
+end
+
+-- Processes held by the runner, waiting for h:release.
+function M:held()
+  local count = 0
+  for _, proc in ipairs(self.procs) do
+    if proc.kind == "hold" and not proc.ready then
+      count += 1
+    end
+  end
+  return count
+end
+
+-- Ends a held process: opts.result (merged over the defaults), opts.effects
+-- (run at exit), opts.which (the nth held one, default the oldest).
+function M:release(opts)
+  opts = opts or {}
+  local nth = opts.which or 1
+  for _, proc in ipairs(self.procs) do
+    if proc.kind == "hold" and not proc.ready then
+      nth -= 1
+      if nth == 0 then
+        proc.ready = true
+        proc.result = M.result(opts.result)
+        proc.effects = opts.effects
+        return
+      end
+    end
+  end
+  error("no held process to release", 2)
+end
+
+-- R5: a hang is ended once the clock reaches start + the clamped timeout.
+-- Result { timedOut = true, exitCode = 143 }: SIGTERM then SIGKILL to the
+-- whole process group (process.cpp:344-360, group set at 474-476), timedOut
+-- (539-541), exit code 128 + signal (305-311). The kill rolls nothing back, so
+-- the fake applies exactly the effects the runner scripted and invents none.
+function M:_expireHangs()
+  for _, proc in ipairs(self.procs) do
+    if proc.kind == "hang" and not proc.ready and proc.deadline <= self.nc.time then
+      proc.ready = true
+      proc.result = M.result({ timedOut = true, exitCode = 128 + 15 })
+    end
+  end
+end
+
+function M:_nextDue(limit)
+  local best = nil
+  local function consider(at)
+    if at <= limit and (best == nil or at < best) then
+      best = at
+    end
+  end
+  for _, rt in ipairs(self.order) do
+    if rt.interval ~= nil then
+      consider(rt.nextTick)
+    end
+  end
+  for _, proc in ipairs(self.procs) do
+    if proc.kind == "hang" and not proc.ready then
+      consider(proc.deadline)
+    end
+  end
+  return best
+end
+
+-- Moves the clock to now + ms, one due moment at a time: a tick at every whole
+-- multiple of a runtime's interval (counted from when it was set), or a process
+-- deadline. At each moment it enqueues update() for the ticking runtimes, ends
+-- the due hangs and drains, so callbacks see nowMs at that moment.
+function M:advance(ms)
+  local target = self.nc.time + ms
+  while true do
+    local at = self:_nextDue(target)
+    if at == nil then
+      break
+    end
+    self.nc.time = at
+    for _, rt in ipairs(self.order) do
+      if rt.interval ~= nil and rt.nextTick == at then
+        rt.nextTick += rt.interval
+        rt:tick()
+      end
+    end
+    self:_expireHangs()
+    self:drain()
+  end
+  self.nc.time = target
+end
+
+-- The host's update timer for one runtime (or all), without a drain.
+function M:tick(name)
+  if name ~= nil then
+    self.runtimes[name]:tick()
+    return
+  end
+  for _, rt in ipairs(self.order) do
+    rt:tick()
+  end
+end
+
+function M:_pick()
+  local n = #self.order
+  for i = 1, n do
+    local idx = (self.rr + i - 1) % n + 1
+    if #self.order[idx].mailbox > 0 then
+      self.rr = idx
+      return self.order[idx]
+    end
+  end
+  return nil
+end
+
+-- Runs events until every mailbox is empty: round-robin between runtimes, FIFO
+-- within one. The host uses threads; a spec asserts only orders the protocol
+-- guarantees. Raises on a loop, on an error inside a callback, and on any host
+-- contract violation recorded since the last drain.
+function M:drain()
+  local events = 0
+  while true do
+    self:settle()
+    for _, rt in ipairs(self.order) do
+      rt:_applyClose()
+    end
+    local rt = self:_pick()
+    if rt == nil then
+      break
+    end
+    events += 1
+    if events > MAX_DRAIN_EVENTS then
+      error(string.format("drain did not settle after %d events (an event loop?)", MAX_DRAIN_EVENTS), 2)
+    end
+    rt:_runOne()
+  end
+  self:_assertClean()
+end
+
+-- Files -------------------------------------------------------------------
+
+function M:putFile(path, bytes)
+  local parent = parentOf(path)
+  if parent ~= nil then
+    markDirs(self.nc.dirs, parent)
+  end
+  self.nc.fs[path] = bytes
+end
+
+function M:file(path)
+  return self.nc.fs[path]
+end
+
+function M:resetOps()
+  self.fileOps = {}
+end
+
+function M:setConfig(key, value)
+  self.config[key] = value
+end
+
+-- State (R1, R2) ----------------------------------------------------------
+
+-- noctalia.state.set: the value is stored as a JSON copy and every watcher of
+-- the key, in every runtime of the plugin and the setter's own, gets one
+-- event per set carrying that set's JSON. There is no dedupe
+-- (luau_host.cpp:1946-1956, plugin_state_store.cpp:12-30). A watcher only
+-- enqueues onto its runtime's mailbox (script_runtime.cpp:639-646, 981-985).
+function M:_stateSet(key, json)
+  self.state[key] = json
+  for _, watcher in ipairs(copyMap(self.watchers[key] or {})) do
+    watcher.rt:post(function()
+      -- the callback gets a freshly decoded copy (luau_host.cpp:3500-3518)
+      watcher.cb((Json.decode(json)))
+    end, { hostId = watcher.hostId })
+  end
+end
+
+function M:_removeWatchers(rt)
+  for key, list in pairs(self.watchers) do
+    local kept = {}
+    for _, watcher in ipairs(list) do
+      if watcher.rt ~= rt then
+        table.insert(kept, watcher)
+      end
+    end
+    self.watchers[key] = kept
+  end
+end
+
+-- Load, start and reload -----------------------------------------------
+
+-- Everything an entry can call. Each VM gets its own table, built for its own
+-- hostId; the strict metatable makes any member that is not faked raise.
+function M:_bindings(rt, hostId)
+  local h = self
+  local nc = {}
+
+  -- R1/R2 state: set, get (a decoded copy, or nil; luau_host.cpp:1958-1977),
+  -- watch (no initial event: plugin_state_store.cpp:45-49).
+  nc.state = {
+    set = function(key, ...)
+      if type(key) ~= "string" then
+        violation(h, "bad argument #1 to 'set' (string expected)")
+      end
+      local value = ...
+      h:_stateSet(key, Json.encode(value))
+    end,
+    get = function(key)
+      if type(key) ~= "string" then
+        violation(h, "bad argument #1 to 'get' (string expected)")
+      end
+      local json = h.state[key]
+      if json == nil then
+        return nil
+      end
+      return (Json.decode(json))
+    end,
+    watch = function(key, cb)
+      if type(key) ~= "string" or type(cb) ~= "function" then
+        violation(h, "bad argument to 'watch' (string, function expected)")
+      end
+      h.watchers[key] = h.watchers[key] or {}
+      table.insert(h.watchers[key], { rt = rt, hostId = hostId, cb = cb })
+    end,
+  }
+
+  -- R4 runAsync (luau_host.cpp:300-337): string (/bin/sh -c), argv table, or
+  -- no callback for detached.
+  nc.runAsync = function(cmd, cb, timeout)
+    return startProcess(h, rt, hostId, cmd, cb, timeout)
+  end
+
+  -- R6 notifications (luau_host.cpp:944-966). A click is h:action.
+  local function notifier(kind, api)
+    return function(title, body, options)
+      if type(title) ~= "string" then
+        violation(h, api .. ": bad argument #1 (string expected)")
+      end
+      if body ~= nil and type(body) ~= "string" then
+        violation(h, api .. ": bad argument #2 (string expected)")
+      end
+      local parsed = readNotifyOptions(h, options, api)
+      table.insert(h.notes, {
+        kind = kind,
+        title = title,
+        body = body or "",
+        subst = h.lastSubst[body],
+        options = parsed,
+        rt = rt.name,
+      })
+    end
+  end
+  nc.notify = notifier("info", "noctalia.notify")
+  nc.notifyError = notifier("error", "noctalia.notifyError")
+
+  -- R7 (luau_host.cpp:968-985): false when the text or the mime is empty.
+  nc.copyToClipboard = function(text, mime)
+    if type(text) ~= "string" or type(mime) ~= "string" then
+      violation(h, "bad argument to 'copyToClipboard' (string expected)")
+    end
+    if #text == 0 or #mime == 0 or not h.clipboardOk then
+      return false
+    end
+    table.insert(h.copies, { text = text, mime = mime })
+    return true
+  end
+
+  -- R10 files. Shapes: a value, or (false|nil, err). Every mutating call is
+  -- traced, failed or not.
+  local function trace(op, path, ok, to)
+    local entry = { op = op, path = path, ok = ok == true }
+    entry.to = to
+    table.insert(h.fileOps, entry)
+  end
+  nc.readFile = function(path) -- luau_host.cpp:1329
+    return h.nc.readFile(path)
+  end
+  -- luau_host.cpp:1391: O_CREAT | O_TRUNC (1405), so a missing directory fails.
+  nc.writeFile = function(path, contents)
+    local parent = parentOf(path)
+    local ok, err
+    if parent ~= nil and parent ~= "" and not h.nc.dirs[parent] then
+      ok, err = false, "cannot open file for writing"
+    else
+      ok, err = h.nc.writeFile(path, contents)
+    end
+    trace("write", path, ok)
+    if ok then
+      return true
+    end
+    return false, err
+  end
+  nc.mkdirAll = function(path) -- luau_host.cpp:1431: every ancestor
+    local ok, err = h.nc.mkdirAll(path)
+    if ok then
+      markDirs(h.nc.dirs, path)
+    end
+    trace("mkdir", path, ok)
+    if ok then
+      return true
+    end
+    return false, err
+  end
+  nc.removeFile = function(path) -- luau_host.cpp:1458
+    local ok, err = h.nc.removeFile(path)
+    trace("remove", path, ok)
+    if ok then
+      return true
+    end
+    return false, err
+  end
+  nc.renameFile = function(from, to) -- luau_host.cpp:1484
+    local parent = parentOf(to)
+    local ok, err
+    if parent ~= nil and parent ~= "" and not h.nc.dirs[parent] then
+      ok, err = false, "cannot rename " .. from
+    else
+      ok, err = h.nc.renameFile(from, to)
+    end
+    trace("rename", from, ok, to)
+    if ok then
+      return true
+    end
+    return false, err
+  end
+  nc.fileInfo = function(path) -- luau_host.cpp:1509
+    return h.nc.fileInfo(path)
+  end
+  nc.fileExists = function(path) -- luau_host.cpp:1551
+    return h.nc.fileExists(path)
+  end
+  nc.listDir = function(path) -- luau_host.cpp:1565: files and directories
+    local names, err = h.nc.listDir(path)
+    if names == nil then
+      return nil, err
+    end
+    local out = copyMap(names)
+    for dir in pairs(h.nc.dirs) do
+      if parentOf(dir) == path then
+        table.insert(out, dir:match("[^/]+$"))
+      end
+    end
+    table.sort(out)
+    return out, nil
+  end
+  -- luau_host.cpp:1352, 2899-2930, 3550-3575: delivered through the mailbox.
+  nc.readFileAsync = function(path, cb)
+    if type(path) ~= "string" or type(cb) ~= "function" then
+      violation(h, "bad argument to 'readFileAsync' (string, function expected)")
+    end
+    rt:post(function()
+      local contents, err = h.nc.readFile(path)
+      cb(contents, err)
+    end, { hostId = hostId })
+    return true
+  end
+  -- luau_host.cpp:1606-1630: creates the directory and returns it.
+  nc.pluginDataDir = function()
+    markDirs(h.nc.dirs, h.dataDir)
+    return h.dataDir
+  end
+
+  -- R11 other bindings.
+  nc.getConfig = function(key) -- plugin_bindings.cpp:903-925
+    if h.settings[key] == nil then
+      table.insert(h.warnings, "plugin read undeclared setting '" .. tostring(key) .. "'")
+      return nil
+    end
+    if h.config[key] ~= nil then
+      return h.config[key]
+    end
+    return h.settings[key]
+  end
+  nc.log = function(msg) -- luau_host.cpp:290-297
+    if type(msg) == "number" then
+      msg = tostring(msg) -- luaL_checkstring converts numbers
+    end
+    if type(msg) ~= "string" then
+      violation(h, "bad argument #1 to 'log' (string expected)")
+    end
+    table.insert(rt.logs, msg)
+  end
+  -- luau_host.cpp:1667-1676. On purpose unlike the host: it returns the key
+  -- (translations are not under test) and records the substitutions.
+  nc.tr = function(key, subst)
+    table.insert(rt.trCalls, { key = key, subst = subst })
+    h.lastSubst[key] = subst
+    return key
+  end
+  nc.commandExists = function(name) -- luau_host.cpp:366
+    return h.nc.commands[name] == true
+  end
+  nc.nowMs = function() -- luau_host.cpp:630
+    return h.nc.time
+  end
+  nc.clipboardText = function() -- luau_host.cpp:1077
+    return h.nc.clipboard
+  end
+  nc.json = { -- luau_host.cpp:2431-2473
+    encode = function(value)
+      return Json.encode(value)
+    end,
+    decode = function(text)
+      local value, err = Json.decode(text)
+      if err ~= nil then
+        return nil, err
+      end
+      return value
+    end,
+  }
+  -- luau_host.cpp:1166-1172; the tick counts from when the interval is set.
+  nc.setUpdateInterval = function(ms)
+    if type(ms) ~= "number" then
+      violation(h, "bad argument #1 to 'setUpdateInterval' (number expected)")
+    end
+    if hostId ~= rt.hostId then
+      return
+    end
+    local whole = math.floor(ms)
+    if whole <= 0 then
+      rt.interval, rt.nextTick = nil, nil
+    else
+      rt.interval, rt.nextTick = whole, h.nc.time + whole
+    end
+  end
+
+  return setmetatable(nc, {
+    __index = function(_, member)
+      if NIL_MEMBERS[member] then
+        return nil
+      end
+      violation(h, "unfaked host call noctalia." .. tostring(member))
+    end,
+  })
+end
+
+-- panel.* (plugin_bindings.cpp:640-705, 861-868).
+function M:_panelBindings(rt)
+  local h = self
+  return {
+    render = function(tree)
+      rt.ui = FakeUi.read(tree)
+      rt.renders += 1
+    end,
+    close = function()
+      rt.closeRequested = true
+    end,
+    openContextMenu = function(request)
+      return openContextMenu(h, rt, request)
+    end,
+  }
+end
+
+-- R9 (luau_host.cpp:4122-4126): a relative path ending in .luau; only the
+-- plugin's own ./lib modules exist. They map to ../pinboard/lib/<name> of the
+-- CLI, shared by every runtime (the libs are stateless).
+function M:_require(path)
+  if
+    type(path) ~= "string"
+    or (path:sub(1, 2) ~= "./" and path:sub(1, 3) ~= "../")
+    or path:sub(-5) ~= ".luau"
+  then
+    violation(self, "require path must be relative and end in .luau")
+  end
+  local name = path:match("^%./lib/([%w_]+)%.luau$")
+  if name == nil then
+    violation(self, "cannot load module " .. path)
+  end
+  local ok, mod = pcall(function()
+    return require("../pinboard/lib/" .. name)
+  end)
+  if not ok then
+    violation(self, "cannot load module " .. path .. ": " .. tostring(mod))
+  end
+  return mod
+end
+
+-- Builds the VM of a runtime: new hostId (luau_host.cpp:2668), new env, the
+-- entry loaded over the same store and disk.
+function M:_load(rt)
+  self.nextHostId += 1
+  rt.hostId = self.nextHostId
+  rt.pending = 0
+  rt.interval, rt.nextTick = nil, nil
+  rt.updateQueued = false
+  rt.ui = nil
+  local env = {}
+  for _, name in ipairs(STD) do
+    env[name] = _G[name]
+  end
+  rt.env = env
+  rt.nc = self:_bindings(rt, rt.hostId)
+  env.noctalia = rt.nc
+  env.require = function(path)
+    return self:_require(path)
+  end
+  FakeUi.install(env)
+  if rt.entry.kind == "panel" then
+    env.panel = self:_panelBindings(rt)
+  end
+  local chunk, err = loadstring(rt.entry.src, rt.entry.chunk)
+  if chunk == nil then
+    error("cannot compile " .. rt.name .. ": " .. tostring(err), 0)
+  end
+  setfenv(chunk, env)
+  chunk()
+end
+
+function M:start(name)
+  local entry = self.entries[name]
+  if entry == nil then
+    error("no entry named " .. tostring(name), 2)
+  end
+  local rt = setmetatable({
+    h = self,
+    name = name,
+    entry = entry,
+    mailbox = {},
+    logs = {},
+    trCalls = {},
+    hostId = 0,
+    pending = 0,
+    gen = 1,
+    isOpen = false,
+    openGen = 0,
+    openContext = "",
+    pointer = false,
+    renders = 0,
+    updateQueued = false,
+    closeRequested = false,
+  }, Runtime)
+  rt.drv = FakeUi.driver(rt)
+  self.runtimes[name] = rt
+  table.insert(self.order, rt)
+  self:_load(rt)
+  self:_assertClean()
+  return rt
+end
+
+-- R3 reload, step by step (script_runtime.cpp):
+--  1. the generation goes up and the mailbox is cleared (530-543);
+--  2. the old VM's watchers go, onExit(0, "reload") is called if the entry
+--     defines it, and the VM is dropped (1091-1115);
+--  3. a new host with a new hostId loads the entry again (959; luau_host.cpp
+--     :2668), over the same store and disk;
+--  4. late async results of the old hostId reach no callback (775-790);
+--  5. processes the old VM started keep running and keep counting (luau_host
+--     .cpp:2884-2889), see M:settle;
+--  6. a notification click calls the onAction global by name in the current VM
+--     (668-678, 1281-1292), see M:action.
+-- An open panel is told to open again with its context (plugin_panel.cpp
+-- :568-571). The context menu popup lives in the panel, so it survives.
+function M:reload(name)
+  local rt = self.runtimes[name]
+  if rt == nil then
+    error("no runtime named " .. tostring(name), 2)
+  end
+  rt.gen += 1
+  rt.mailbox = {}
+  rt.updateQueued = false
+  self:_removeWatchers(rt)
+  local onExit = rt.env.onExit
+  if type(onExit) == "function" then
+    onExit(0, "reload")
+  end
+  self:_removeWatchers(rt)
+  rt.mailbox = {}
+  self:_load(rt)
+  if rt.isOpen then
+    rt:post(function()
+      local onOpen = rt.env.onOpen
+      if type(onOpen) == "function" then
+        onOpen(rt.openContext)
+      end
+    end)
+  end
+  self:_assertClean()
+  return rt
+end
+
+-- Clicks an action button of a notification (an element of h.notes, or its
+-- index): the named global of the owning runtime's current VM is enqueued with
+-- (actionId, context?) (script_runtime.cpp:668-678, 1281-1292).
+function M:action(note, actionId)
+  if type(note) == "number" then
+    note = self.notes[note]
+  end
+  if note == nil or note.options == nil then
+    error("the notification has no actions", 2)
+  end
+  local found = false
+  for _, action in ipairs(note.options.actions) do
+    found = found or action.id == actionId
+  end
+  if not found then
+    error("the notification has no action '" .. tostring(actionId) .. "'", 2)
+  end
+  local rt = self.runtimes[note.rt]
+  local options = note.options
+  rt:post(function()
+    local fn = rt.env[options.onAction]
+    if type(fn) ~= "function" then
+      error("notification: no global function " .. options.onAction)
+    end
+    if options.context ~= nil then
+      fn(actionId, options.context)
+    else
+      fn(actionId)
+    end
+  end)
 end
 
 return M
