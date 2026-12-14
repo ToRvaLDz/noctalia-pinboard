@@ -102,8 +102,9 @@ function M.pasteToFileCmd(kind, mime, path)
   return "exec wl-paste " .. flags .. "--type " .. M.shellQuote(mime) .. " > " .. M.shellQuote(path)
 end
 
--- Re-copy of a stored image: wl-copy reads the file on stdin and keeps serving
--- the selection, so the host must not wait for it past its timeout.
+-- Re-copy of a stored image: wl-copy reads the file on stdin and serves the
+-- selection. The host kills the command's process group on timeout, so a
+-- timeout means the copy failed.
 function M.copyFromFileCmd(mime, path)
   return "exec wl-copy --type " .. M.shellQuote(mime) .. " < " .. M.shellQuote(path)
 end

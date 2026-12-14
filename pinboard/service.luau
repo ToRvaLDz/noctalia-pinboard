@@ -154,11 +154,12 @@ local function copyFailed(ctx)
   ctx.done()
 end
 
--- wl-copy keeps serving the selection, so a timeout is not a failure.
+-- A timeout is a failure: the host kills the whole process group on timeout,
+-- so wl-copy is no longer serving the selection.
 local function onImageCopied(ctx, res)
   if res.timedOut then
-    noctalia.log("copy: wl-copy timed out (it is still serving the clipboard)")
-    return ctx.done()
+    noctalia.log("copy: wl-copy timed out and was killed, the clipboard is not set")
+    return copyFailed(ctx)
   end
   if res.exitCode ~= 0 then
     return copyFailed(ctx)
