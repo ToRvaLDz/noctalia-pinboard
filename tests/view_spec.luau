@@ -38,4 +38,64 @@ T.test("preview of a 1 MiB text stays bounded", function()
   local out = view.preview(string.rep("x", 1048576))
   T.eq(utf8.len(out), 501)
 end)
+
+local function text(id, s)
+  return { id = id, kind = "text", text = s, created = 1 }
+end
+
+local function image(id)
+  return { id = id, kind = "image", file = "images/" .. id .. ".png", mime = "image/png", size = 3, sha256 = string.rep("a", 64), created = 1 }
+end
+
+local function idsOf(list)
+  local out = {}
+  for i, pin in ipairs(list) do
+    out[i] = pin.id
+  end
+  return out
+end
+
+T.test("buildIndex maps text pin ids to their lowercase text", function()
+  local list = { text("a", "Hello WORLD"), image("b"), text("c", "ÉCole") }
+  T.eq(view.buildIndex(list), { a = "hello world", c = "École" })
+end)
+
+T.test("filter returns everything for an empty or blank query", function()
+  local list = { text("a", "one"), image("b"), text("c", "two") }
+  local index = view.buildIndex(list)
+  T.eq(idsOf(view.filter(list, index, "")), { "a", "b", "c" })
+  T.eq(idsOf(view.filter(list, index, " \t\n ")), { "a", "b", "c" })
+end)
+
+T.test("filter matches text pins case-insensitively and drops images", function()
+  local list = { text("a", "Hello ABC"), image("b"), text("c", "nothing"), text("d", "xabcx") }
+  local index = view.buildIndex(list)
+  T.eq(idsOf(view.filter(list, index, "ABC")), { "a", "d" })
+  T.eq(idsOf(view.filter(list, index, "  abc ")), { "a", "d" })
+  T.eq(idsOf(view.filter(list, index, "zzz")), {})
+end)
+
+T.test("filter treats pattern characters in the query literally", function()
+  local list = { text("a", "100% sure"), text("b", "a.c"), text("c", "abc"), text("d", "f(x)") }
+  local index = view.buildIndex(list)
+  T.eq(idsOf(view.filter(list, index, "%")), { "a" })
+  T.eq(idsOf(view.filter(list, index, "a.c")), { "b" })
+  T.eq(idsOf(view.filter(list, index, "(x)")), { "d" })
+  T.eq(idsOf(view.filter(list, index, "%s")), {})
+end)
+
+T.test("filter folds ASCII case only", function()
+  local list = { text("a", "École") }
+  local index = view.buildIndex(list)
+  T.eq(idsOf(view.filter(list, index, "école")), {})
+  T.eq(idsOf(view.filter(list, index, "cole")), { "a" })
+end)
+
+T.test("filter keeps the list order and never mutates the input", function()
+  local list = { text("c", "x"), text("a", "x"), text("b", "x") }
+  local out = view.filter(list, view.buildIndex(list), "x")
+  T.eq(idsOf(out), { "c", "a", "b" })
+  T.eq(idsOf(list), { "c", "a", "b" })
+end)
+
 T.finish()
