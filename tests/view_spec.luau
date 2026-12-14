@@ -175,4 +175,11 @@ T.test("paneRoot with a history node puts a fixed 300 slot before the tabs pane"
   T.eq(pane.children, { TABS })
 end)
 
+
+T.test("paneRoot treats false like nil, as hasHistory does", function()
+  T.eq(view.hasHistory(false), false)
+  T.eq(view.paneRoot(fakeUi(), false, TABS), view.paneRoot(fakeUi(), nil, TABS))
+  T.eq(#view.paneRoot(fakeUi(), false, TABS).children, 1)
+end)
+
 T.finish()
