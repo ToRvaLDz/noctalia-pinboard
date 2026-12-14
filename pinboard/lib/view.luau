@@ -74,6 +74,25 @@ function M.dropSlots(ids)
   return slots
 end
 
+-- The host reads at most 256 children per node and drops the rest
+-- (kUiTreeMaxChildren), so a longer list is grouped into nested columns of at
+-- most CHILD_LIMIT children, recursively until the top level fits. The groups
+-- are plain columns (default gap 0, stretch), so the layout is the same as
+-- one flat list. Group keys are "<prefix>:<n>" at their level.
+M.CHILD_LIMIT = 256
+
+function M.capChildren(ui, children, prefix)
+  if #children <= M.CHILD_LIMIT then
+    return children
+  end
+  local groups = {}
+  for start = 1, #children, M.CHILD_LIMIT do
+    local slice = table.move(children, start, math.min(start + M.CHILD_LIMIT - 1, #children), 1, {})
+    table.insert(groups, ui.column({ key = prefix .. ":" .. (#groups + 1) }, slice))
+  end
+  return M.capChildren(ui, groups, prefix .. "+")
+end
+
 -- The seq for this writer's next command. The stored command outlives a
 -- plugin reload, so continuing from it keeps the first click after a reload
 -- above the service's last seen seq; another writer's seq says nothing.

@@ -324,7 +324,8 @@ local function pinList(list, draggable)
   if draggable and #list > 0 then
     table.insert(children, dropGap(slots[#list + 1], EDGE_GAP))
   end
-  return ui.scroll({ key = "list", flexGrow = 1 }, children)
+  -- The host drops children past 256 per node: group long lists.
+  return ui.scroll({ key = "list", flexGrow = 1 }, view.capChildren(ui, children, "grp"))
 end
 
 -- The area under the search field: loading, empty, no match or the list.

@@ -182,4 +182,85 @@ T.test("paneRoot treats false like nil, as hasHistory does", function()
   T.eq(#view.paneRoot(fakeUi(), false, TABS).children, 1)
 end)
 
+local function chunkUi()
+  local ui = {}
+  ui.column = function(props, children)
+    return { type = "column", props = props or {}, children = children or {} }
+  end
+  return ui
+end
+
+local function leaves(n)
+  local out = {}
+  for i = 1, n do
+    out[i] = { type = "box", props = { key = "r" .. i }, children = {} }
+  end
+  return out
+end
+
+local function flatten(nodes, acc)
+  for _, node in ipairs(nodes) do
+    if node.type == "column" then
+      flatten(node.children, acc)
+    else
+      table.insert(acc, node)
+    end
+  end
+  return acc
+end
+
+local function maxWidth(nodes)
+  local widest = #nodes
+  for _, node in ipairs(nodes) do
+    if node.type == "column" then
+      widest = math.max(widest, maxWidth(node.children))
+    end
+  end
+  return widest
+end
+
+T.test("capChildren leaves a short list untouched", function()
+  local kids = leaves(256)
+  T.eq(view.capChildren(chunkUi(), kids, "g"), kids)
+  T.eq(view.capChildren(chunkUi(), {}, "g"), {})
+end)
+
+T.test("capChildren groups 257 children into two columns of at most 256", function()
+  local out = view.capChildren(chunkUi(), leaves(257), "g")
+  T.eq(#out, 2)
+  T.eq(out[1].type, "column")
+  T.eq(out[1].props, { key = "g:1" })
+  T.eq(out[2].props, { key = "g:2" })
+  T.eq(#out[1].children, 256)
+  T.eq(#out[2].children, 1)
+end)
+
+T.test("capChildren keeps order and every child, at any depth", function()
+  local n = 256 * 256 + 5
+  local out = view.capChildren(chunkUi(), leaves(n), "g")
+  T.eq(maxWidth(out) <= 256, true)
+  local flat = flatten(out, {})
+  T.eq(#flat, n)
+  T.eq(flat[1].props.key, "r1")
+  T.eq(flat[n].props.key, "r" .. n)
+  T.eq(flat[65000].props.key, "r65000")
+end)
+
+T.test("capChildren group keys are unique", function()
+  local seen, dup = {}, false
+  local function walk(nodes)
+    for _, node in ipairs(nodes) do
+      if node.type == "column" then
+        if seen[node.props.key] then
+          dup = true
+        end
+        seen[node.props.key] = true
+        walk(node.children)
+      end
+    end
+  end
+  walk(view.capChildren(chunkUi(), leaves(256 * 256 + 5), "g"))
+  T.eq(dup, false)
+end)
+
 T.finish()
