@@ -221,7 +221,7 @@ end
 -- "missing" or "failed". The image goes back before the save, so the list
 -- never shows a pin whose file is absent.
 function M:restorePin(id)
-  local nc, pins = self.deps.nc, self.deps.pins
+  local pins = self.deps.pins
   local entry = self.trashed[id]
   if entry == nil then
     return "missing"
@@ -232,17 +232,48 @@ function M:restorePin(id)
     self:discardTrashed(id, base)
     return "duplicate"
   end
-  if base ~= nil then
-    nc.renameFile(self:path("trash/" .. base), self:path(pin.file))
+  if base ~= nil and not self:imageBack(pin, base) then
+    return self:restoreFailed()
   end
   local list = pins.insertAt(self.list, pin, entry.index)
   if not self:save(list) then
-    return "failed"
+    self:rollbackRestore(pin, base)
+    return self:restoreFailed()
   end
   self.list = list
   self.dirty = false
   self:discardTrashed(id, nil)
   return "restored"
+end
+
+-- The image is in images/ again: a retry after a failed rollback finds it there.
+function M:imageBack(pin, base)
+  local nc = self.deps.nc
+  if nc.fileExists(self:path(pin.file)) then
+    return true
+  end
+  local ok, err = nc.renameFile(self:path("trash/" .. base), self:path(pin.file))
+  if not ok then
+    self.deps.log("restore rename failed: " .. tostring(err))
+  end
+  return ok
+end
+
+-- A save that failed after the image moved back: put it into trash/ again, so
+-- the record stays valid. If that fails too, the next startup removes the orphan.
+function M:rollbackRestore(pin, base)
+  if base == nil then
+    return
+  end
+  local ok, err = self.deps.nc.renameFile(self:path(pin.file), self:path("trash/" .. base))
+  if not ok then
+    self.deps.log("restore rollback failed for " .. pin.id .. ": " .. tostring(err))
+  end
+end
+
+function M:restoreFailed()
+  self:fail("notify.restore_failed")
+  return "failed"
 end
 
 -- The same text or image sha is pinned again meanwhile.
