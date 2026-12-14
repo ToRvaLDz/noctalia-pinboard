@@ -18,7 +18,6 @@
     "copy_failed": "Could not copy the Fissato"
   },
   "panel": {
-    "title": "Pinboard",
     "tab_pins": "Fissati",
     "tab_notes": "Note",
     "pin_current": "Pin current clipboard",
