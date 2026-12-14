@@ -200,13 +200,15 @@ T.test("parseCommand accepts pin and dump and ignores the argument", function()
   T.eq(pins.parseCommand("dump", "x"), { action = "dump" })
 end)
 
-T.test("parseCommand accepts delete only for a valid id, trimmed", function()
-  T.eq(pins.parseCommand("delete", " " .. A .. "\n"), { action = "delete", id = A })
-  for _, bad in ipairs({ "", "../x", "x y", A .. "/..", "19b1" }) do
-    local cmd, reason = pins.parseCommand("delete", bad)
-    T.eq({ cmd, type(reason) }, { nil, "string" }, bad)
+T.test("parseCommand accepts delete, copy and restore only for a valid id", function()
+  for _, action in ipairs({ "delete", "copy", "restore" }) do
+    T.eq(pins.parseCommand(action, A), { action = action, id = A })
+    for _, bad in ipairs({ "", "../x", "x y", A .. "/..", "19b1", " " .. A, A .. "\n", 5 }) do
+      local cmd, reason = pins.parseCommand(action, bad)
+      T.eq({ cmd, type(reason) }, { nil, "string" }, action .. " " .. tostring(bad))
+    end
+    T.eq(pins.parseCommand(action, nil), nil)
   end
-  T.eq(pins.parseCommand("delete", nil), nil)
 end)
 
 T.test("parseCommand rejects unknown actions", function()

@@ -257,15 +257,16 @@ function M.restorable(list, trashNames)
   return out
 end
 
--- Shared by onIpc(event, payload) and the pinboard.cmd watcher.
--- Returns {action=...} or (nil, reason).
-function M.parseCommand(action, arg)
+local ID_ACTIONS = { delete = true, copy = true, restore = true }
+
+-- The single strict parser, shared by IPC (after splitPayload) and the
+-- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
+function M.parseCommand(action, id)
   if action == "pin" or action == "dump" then
     return { action = action }
-  elseif action == "delete" then
-    local id = M.trim(type(arg) == "string" and arg or "")
+  elseif type(action) == "string" and ID_ACTIONS[action] then
     if M.isValidId(id) then
-      return { action = "delete", id = id }
+      return { action = action, id = id }
     end
     return nil, "invalid id"
   end

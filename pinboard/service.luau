@@ -128,7 +128,7 @@ end
 
 -- Shared by onIpc and the pinboard.cmd watcher: one strict parser.
 local function dispatch(action, arg)
-  local cmd, reason = pins.parseCommand(action, arg)
+  local cmd, reason = pins.parseCommand(action, type(arg) == "string" and pins.trim(arg) or arg)
   if cmd == nil then
     noctalia.log("rejected command " .. tostring(action) .. ": " .. tostring(reason))
   elseif cmd.action == "dump" then
