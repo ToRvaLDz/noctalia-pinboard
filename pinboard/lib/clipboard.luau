@@ -102,6 +102,12 @@ function M.pasteToFileCmd(kind, mime, path)
   return "exec wl-paste " .. flags .. "--type " .. M.shellQuote(mime) .. " > " .. M.shellQuote(path)
 end
 
+-- Re-copy of a stored image: wl-copy reads the file on stdin and keeps serving
+-- the selection, so the host must not wait for it past its timeout.
+function M.copyFromFileCmd(mime, path)
+  return "exec wl-copy --type " .. M.shellQuote(mime) .. " < " .. M.shellQuote(path)
+end
+
 -- sha256sum prints "<64 hex>  <file>".
 function M.parseSha256(stdout)
   if type(stdout) ~= "string" then

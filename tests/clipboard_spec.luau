@@ -94,6 +94,24 @@ T.test("pasteToFileCmd quotes a path or mime holding a single quote", function()
   )
 end)
 
+T.test("copyFromFileCmd feeds the file to wl-copy with the given mime", function()
+  T.eq(
+    clip.copyFromFileCmd("image/png", "/d/images/a.png"),
+    "exec wl-copy --type 'image/png' < '/d/images/a.png'"
+  )
+end)
+
+T.test("copyFromFileCmd quotes a path or mime holding a single quote", function()
+  T.eq(
+    clip.copyFromFileCmd("image/png", "/d/it's/a.png"),
+    "exec wl-copy --type 'image/png' < '/d/it'\\''s/a.png'"
+  )
+  T.eq(
+    clip.copyFromFileCmd("image/png'; id; '", "/p"),
+    "exec wl-copy --type 'image/png'\\''; id; '\\''' < '/p'"
+  )
+end)
+
 T.test("parseSha256 reads the leading 64-hex digest of sha256sum output", function()
   local sha = string.rep("0123456789abcdef", 4)
   T.eq(clip.parseSha256(sha .. "  /d/images/.incoming-x\n"), sha)
