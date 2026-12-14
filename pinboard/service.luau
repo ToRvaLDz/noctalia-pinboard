@@ -11,10 +11,19 @@
 -- Commands (all serialised through one FIFO queue):
 --   noctalia msg plugin torvaldz/pinboard:service all pin
 --   noctalia msg plugin torvaldz/pinboard:service all delete <id>
+--   noctalia msg plugin torvaldz/pinboard:service all copy <id>
+--   noctalia msg plugin torvaldz/pinboard:service all restore <id>
+--   noctalia msg plugin torvaldz/pinboard:service all move <id> before:<anchor-id>
+--   noctalia msg plugin torvaldz/pinboard:service all move <id> after:<anchor-id>
 --   noctalia msg plugin torvaldz/pinboard:service all dump
---   pinboard.cmd = { action = "pin" | "delete" | "dump", id = "<id>", seq = n }
---     (from the panel; only a seq above the last seen one runs, and a command
---     already in the store when the service starts is not replayed)
+--   pinboard.cmd = { action = "pin" | "delete" | "copy" | "restore" | "move" | "dump",
+--                    id = "<id>", arg = "before:<id>" | "after:<id>" (move only),
+--                    seq = n, src = "panel" }
+--     (from the UI entries). Every writer has its own seq counter, named by
+--     src (lowercase letters, at most 16; none means ""): only a seq above the
+--     last one seen for that src runs, and a command already in the store when
+--     the service starts is not replayed.
+--   A delete raises a notification with an Undo button that sends restore.
 --
 -- Logic lives in lib/*.luau as injected leaves so it can be tested under the
 -- luau CLI; this file only wires them to the host.
@@ -33,12 +42,14 @@ local WATCHDOG_TICK_MS = 1000
 local previous = noctalia.state.get(SNAPSHOT_KEY)
 local rev = type(previous) == "table" and tonumber(previous.rev) or 0
 local ready = false
-local imagesSupported = noctalia.commandExists("wl-paste")
+-- Capturing an image needs wl-paste, copying one back needs wl-copy.
+local imagesSupported = noctalia.commandExists("wl-paste") and noctalia.commandExists("wl-copy")
 local store = nil
 
-local function notify(key, subst, isError)
+-- options (optional): the host's notification options, e.g. action buttons.
+local function notify(key, subst, isError, options)
   local send = isError and noctalia.notifyError or noctalia.notify
-  send(noctalia.tr("notify.title"), noctalia.tr(key, subst))
+  send(noctalia.tr("notify.title"), noctalia.tr(key, subst), options)
 end
 
 -- One publish per completed operation; every publish writes one log line.
@@ -89,15 +100,100 @@ end
 
 local queue = Queue.new({ now = noctalia.nowMs, log = noctalia.log, maxJobMs = MAX_JOB_MS })
 
+local UNDO_ACTION = "undo"
+local COPY_TIMEOUT_MS = 5000
+
+-- Every delete (panel, IPC, widget) raises the same Undo notification.
+local function notifyDeleted(id)
+  notify("notify.deleted", nil, false, {
+    actions = { { id = UNDO_ACTION, label = noctalia.tr("notify.undo") } },
+    onAction = "onPinboardNotifyAction",
+    context = id,
+  })
+end
+
 local function deleteJob(id)
   return function(ctx)
     local outcome = store:deletePin(id)
     if outcome == "deleted" and ctx.alive() then
       publish()
+      notifyDeleted(id)
     elseif outcome == "missing" then
       noctalia.log("delete: unknown id " .. id)
     end
     ctx.done()
+  end
+end
+
+local function moveJob(cmd)
+  return function(ctx)
+    local list, changed = pins.move(store.list, cmd.id, cmd.anchor, cmd.place)
+    if changed and store:commit(list) and ctx.alive() then
+      publish()
+    end
+    ctx.done()
+  end
+end
+
+local function restoreJob(id)
+  return function(ctx)
+    local outcome = store:restorePin(id)
+    if outcome == "restored" and ctx.alive() then
+      publish()
+    elseif outcome == "missing" then
+      notify("notify.restore_failed", nil, true)
+    elseif outcome == "duplicate" then
+      noctalia.log("restore: " .. id .. " was pinned again, nothing to restore")
+    end
+    ctx.done()
+  end
+end
+
+local function copyFailed(ctx)
+  notify("notify.copy_failed", nil, true)
+  ctx.done()
+end
+
+-- wl-copy keeps serving the selection, so a timeout is not a failure.
+local function onImageCopied(ctx, res)
+  if res.timedOut then
+    noctalia.log("copy: wl-copy timed out (it is still serving the clipboard)")
+    return ctx.done()
+  end
+  if res.exitCode ~= 0 then
+    return copyFailed(ctx)
+  end
+  ctx.done()
+end
+
+local function copyImage(ctx, pin)
+  if not noctalia.commandExists("wl-copy") then
+    return copyFailed(ctx)
+  end
+  local cmd = clip.copyFromFileCmd(pin.mime, store:path(pin.file))
+  local started = noctalia.runAsync(cmd, ctx.guard(function(res)
+    onImageCopied(ctx, res)
+  end), COPY_TIMEOUT_MS)
+  if not started then
+    copyFailed(ctx)
+  end
+end
+
+local function copyJob(id)
+  return function(ctx)
+    local index = pins.indexOf(store.list, id)
+    if index == nil then
+      noctalia.log("copy: unknown id " .. id)
+      return ctx.done()
+    end
+    local pin = store.list[index]
+    if pin.kind == "text" then
+      if noctalia.copyToClipboard(pin.text, "text/plain") then
+        return ctx.done()
+      end
+      return copyFailed(ctx)
+    end
+    copyImage(ctx, pin)
   end
 end
 
@@ -127,8 +223,8 @@ local function dump()
 end
 
 -- Shared by onIpc and the pinboard.cmd watcher: one strict parser.
-local function dispatch(action, arg)
-  local cmd, reason = pins.parseCommand(action, type(arg) == "string" and pins.trim(arg) or arg)
+local function dispatch(action, id, arg)
+  local cmd, reason = pins.parseCommand(action, id, arg)
   if cmd == nil then
     noctalia.log("rejected command " .. tostring(action) .. ": " .. tostring(reason))
   elseif cmd.action == "dump" then
@@ -141,18 +237,24 @@ local function dispatch(action, arg)
     end)
   elseif cmd.action == "delete" then
     queue:push(deleteJob(cmd.id))
+  elseif cmd.action == "move" then
+    queue:push(moveJob(cmd))
+  elseif cmd.action == "restore" then
+    queue:push(restoreJob(cmd.id))
+  elseif cmd.action == "copy" then
+    queue:push(copyJob(cmd.id))
   end
 end
 
-local lastCmd = noctalia.state.get(CMD_KEY)
-local lastSeq = type(lastCmd) == "table" and tonumber(lastCmd.seq) or 0
+-- Last accepted seq per writer; a command already stored is never replayed.
+local _, lastBySrc = pins.acceptSeq({}, noctalia.state.get(CMD_KEY))
 
 noctalia.state.watch(CMD_KEY, function(cmd)
-  if type(cmd) ~= "table" or type(cmd.seq) ~= "number" or cmd.seq <= lastSeq then
-    return
+  local accepted, seen = pins.acceptSeq(lastBySrc, cmd)
+  lastBySrc = seen
+  if accepted then
+    dispatch(cmd.action, cmd.id, cmd.arg)
   end
-  lastSeq = cmd.seq
-  dispatch(cmd.action, cmd.id)
 end)
 
 noctalia.setUpdateInterval(WATCHDOG_TICK_MS)
@@ -175,5 +277,12 @@ function update()
 end
 
 function onIpc(event, payload)
-  dispatch(event, payload)
+  dispatch(event, pins.splitPayload(payload))
+end
+
+-- The Undo button of the delete notification.
+function onPinboardNotifyAction(actionId, context)
+  if actionId == UNDO_ACTION then
+    dispatch("restore", context)
+  end
 end
