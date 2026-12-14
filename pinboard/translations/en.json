@@ -11,7 +11,29 @@
     "save_failed": "Could not save the pinboard",
     "delete_failed": "Could not delete the pin",
     "store_corrupt": "The pinboard store was damaged; a copy of the original was kept",
-    "store_unreadable": "The pinboard could not be read; saving is disabled until it is fixed and Noctalia is restarted"
+    "store_unreadable": "The pinboard could not be read; saving is disabled until it is fixed and Noctalia is restarted",
+    "deleted": "Fissato deleted",
+    "undo": "Undo",
+    "restore_failed": "Could not restore the Fissato",
+    "copy_failed": "Could not copy the Fissato"
+  },
+  "panel": {
+    "title": "Pinboard",
+    "tab_pins": "Fissati",
+    "tab_notes": "Note",
+    "pin_current": "Pin current clipboard",
+    "search_placeholder": "Search Fissati",
+    "loading": "Loading Fissati…",
+    "empty_title": "No Fissati yet",
+    "empty_hint": "Copy something, then press \"Pin current clipboard\" or right-click the bar widget.",
+    "no_match": "No Fissati match \"{query}\"",
+    "no_match_hint": "Image Fissati are hidden while searching.",
+    "no_wl_clipboard": "wl-clipboard is not installed: only text can be pinned and image Fissati can't be copied back. Install wl-clipboard to enable images.",
+    "notes_placeholder": "NoteCards are coming soon",
+    "notes_placeholder_hint": "The Bacheca of NoteCards lands in a later update.",
+    "copy": "Copy",
+    "delete": "Delete",
+    "delete_tooltip": "Delete"
   },
   "settings": {
     "max_image_mb": {
