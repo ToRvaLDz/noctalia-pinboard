@@ -57,6 +57,9 @@ local function publish()
   )
 end
 
+-- Ids also carry the clock, and newId skips taken ids, so a weak seed is harmless.
+math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
+
 local function random32()
   return math.random(0, 0xFFFF) * 65536 + math.random(0, 0xFFFF)
 end
