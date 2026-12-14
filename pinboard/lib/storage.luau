@@ -153,7 +153,9 @@ function M:startup(list)
   if trash ~= nil then
     local purge = {}
     for _, name in ipairs(trash) do
-      if not protected[name] then
+      -- a damaged load may have lost pins: their staged images stay
+      local keep = protected[name] or (self.skipOrphans and not name:match("%.json$"))
+      if not keep then
         table.insert(purge, name)
       end
     end
