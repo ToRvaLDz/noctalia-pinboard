@@ -19,6 +19,8 @@ local TAB_KEY = "pinboard.open_tab"
 local TAB_PINS = "pins"
 local TAB_NOTES = "notes"
 local DRAG_TYPE = "pinboard-pin"
+local ROW_GAP = 4
+local EDGE_GAP = 1
 
 local isOpen = false
 local snapshot = nil
@@ -288,7 +290,8 @@ local function pinRow(pin, draggable)
 end
 
 -- A thin insertion zone: it is the 4 px gap between rows at rest and opens up
--- to the dragged row's size while a drag targets it.
+-- to the dragged row's size while a drag targets it. The host only expands a
+-- zone that has some height, so the two edge zones keep 1 px.
 local function dropGap(slot, gap)
   return ui.dropZone({
     key = "gap:" .. slot,
@@ -312,15 +315,14 @@ local function pinList(list, draggable)
   local slots = draggable and view.dropSlots(ids) or {}
   for i, pin in ipairs(list) do
     if draggable then
-      -- edge zones take no room; inner ones are the 4 px gap between rows
-      table.insert(children, dropGap(slots[i], i > 1 and 4 or nil))
+      table.insert(children, dropGap(slots[i], i > 1 and ROW_GAP or EDGE_GAP))
     elseif i > 1 then
-      table.insert(children, ui.box({ key = "space:" .. i, height = 4 }))
+      table.insert(children, ui.box({ key = "space:" .. i, height = ROW_GAP }))
     end
     table.insert(children, pinRow(pin, draggable))
   end
   if draggable and #list > 0 then
-    table.insert(children, dropGap(slots[#list + 1], nil))
+    table.insert(children, dropGap(slots[#list + 1], EDGE_GAP))
   end
   return ui.scroll({ key = "list", flexGrow = 1 }, children)
 end
