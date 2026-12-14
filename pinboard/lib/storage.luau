@@ -76,4 +76,115 @@ function M:commit(list)
   return true
 end
 
+function M:ensureDirs()
+  local nc = self.deps.nc
+  for _, rel in ipairs({ "", "images", "trash" }) do
+    local ok, err = nc.mkdirAll(rel == "" and self.dir or self:path(rel))
+    if not ok then
+      self.deps.log("mkdir failed: " .. tostring(err))
+      return false
+    end
+  end
+  return true
+end
+
+function M:removeAll(rel, names)
+  for _, name in ipairs(names) do
+    local ok, err = self.deps.nc.removeFile(self:path(rel .. "/" .. name))
+    if not ok then
+      self.deps.log("cleanup failed: " .. tostring(err))
+    end
+  end
+end
+
+-- Last step of the startup job: reconcile with the disk and clean up. Image
+-- files and trash entries are only deleted when the listing that justifies it
+-- succeeded.
+function M:startup(list)
+  local nc, pins = self.deps.nc, self.deps.pins
+  local images = nc.listDir(self:path("images"))
+  local trash = nc.listDir(self:path("trash"))
+  local changed = false
+  if images ~= nil then
+    local removed
+    list, removed = pins.reconcile(list, images)
+    changed = removed > 0
+    if not self.skipOrphans then
+      self:removeAll("images", pins.orphans(list, images))
+    end
+  else
+    self.deps.log("images listing failed: skipping reconcile and orphan removal")
+  end
+  if trash ~= nil then
+    self:removeAll("trash", trash)
+  end
+  self.trashIds = {}
+  if (changed or self.dirty) and self.pendingBackup == nil then
+    if self:save(list) then
+      self.dirty = false
+    else
+      self.dirty = true
+      self:fail("notify.save_failed")
+    end
+  elseif changed then
+    self.dirty = true
+  end
+  self.list = list
+end
+
+-- A damaged pins.json is never renamed away: its bytes are copied to
+-- pins.json.corrupt-<ms> and pins.json stays until a save replaces it. While
+-- the copy cannot be written, saves are held back (pendingBackup).
+function M:quarantine(contents, valid, partial)
+  self.skipOrphans = true
+  self:fail("notify.store_corrupt")
+  local name = "pins.json.corrupt-" .. string.format("%d", self.deps.nowMs())
+  if not self.deps.nc.writeFile(self:path(name), contents) then
+    self.pendingBackup = { name = name, bytes = contents }
+    self.dirty = true
+  elseif partial and not self:save(valid) then
+    self.dirty = true
+  end
+  return valid
+end
+
+function M:decodeStore(contents)
+  local data = self.deps.nc.json.decode(contents)
+  local list, invalid = self.deps.pins.decode(data)
+  if list ~= nil and invalid == 0 then
+    return list
+  end
+  return self:quarantine(contents, list or {}, list ~= nil)
+end
+
+function M:unreadable(cb, why)
+  self.deps.log("pins.json unreadable: " .. tostring(why))
+  self.blocked = true
+  self:fail("notify.store_corrupt")
+  cb()
+end
+
+-- Startup job; every async callback goes through ctx.guard. cb() when done.
+function M:load(ctx, cb)
+  if not self:ensureDirs() then
+    return self:unreadable(cb, "data dir")
+  end
+  local nc = self.deps.nc
+  local file = self:path("pins.json")
+  local function onRead(contents, err)
+    if contents == nil then
+      return self:unreadable(cb, err)
+    end
+    self:startup(self:decodeStore(contents))
+    cb()
+  end
+  if not nc.fileExists(file) then
+    self:startup({})
+    return cb()
+  end
+  if not nc.readFileAsync(file, ctx.guard(onRead)) then
+    self:unreadable(cb, "readFileAsync refused")
+  end
+end
+
 return M

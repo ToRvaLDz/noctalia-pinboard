@@ -2,6 +2,7 @@
 local T = require("./assert")
 local fakeNc = require("./fake_nc")
 local pins = require("../pinboard/lib/pins")
+local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
 
 local D = "/d"
@@ -89,6 +90,102 @@ T.test("commit replaces memory only after a successful save", function()
   T.eq(ids(st.list), { A })
   T.eq(nc.notes[#nc.notes], { key = "notify.save_failed", subst = nil, err = true })
   T.eq(ids(stored(nc)), { A })
+end)
+
+-- Runs the startup job through a real queue so guards and ctx behave as live.
+local function runLoad(st, nc)
+  local q = Queue.new({ now = nc.nowMs, log = nc.log, maxJobMs = 60000 })
+  local finished = false
+  q:push(function(ctx)
+    st:load(ctx, function()
+      finished = true
+      ctx.done()
+    end)
+  end)
+  return finished
+end
+
+local function put(nc, rel, bytes)
+  nc.fs[D .. "/" .. rel] = bytes or "x"
+end
+
+T.test("load of a missing pins.json gives an empty list and writes nothing", function()
+  local nc, st = setup()
+  T.truthy(runLoad(st, nc))
+  T.eq(st.list, {})
+  T.eq(nc.fs[D .. "/pins.json"], nil)
+  T.eq(nc.notes, {})
+end)
+
+T.test("load restores the saved order", function()
+  local nc, st = setup({ text(A, "a"), text(B, "b") })
+  T.truthy(runLoad(st, nc))
+  T.eq(ids(st.list), { A, B })
+  T.falsy(st.dirty)
+end)
+
+T.test("load drops image pins whose file is gone and saves the reduced list", function()
+  local img = image(B, "png")
+  local nc, st = setup({ text(A, "a"), img, image(C, "jpg") })
+  put(nc, "images/" .. C .. ".jpg")
+  T.truthy(runLoad(st, nc))
+  T.eq(ids(st.list), { A, C })
+  T.eq(ids(stored(nc)), { A, C })
+end)
+
+T.test("load removes orphans, .incoming files and trash junk, keeping referenced images", function()
+  local nc, st = setup({ image(B, "png") })
+  put(nc, "images/" .. B .. ".png")
+  put(nc, "images/orphan.png")
+  put(nc, "images/.incoming-x")
+  put(nc, "images/.incoming-x.txt")
+  put(nc, "trash/junk")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.names(D .. "/images"), { B .. ".png" })
+  T.eq(nc.names(D .. "/trash"), {})
+  T.eq(st.trashIds, {})
+end)
+
+T.test("load clears trashIds", function()
+  local nc, st = setup()
+  st.trashIds[A] = true
+  T.truthy(runLoad(st, nc))
+  T.eq(st.trashIds, {})
+end)
+
+T.test("an unreadable pins.json blocks the store and is never overwritten", function()
+  local nc, st = setup({ text(A, "a") })
+  local before = nc.fs[D .. "/pins.json"]
+  put(nc, "images/orphan.png")
+  nc.failOn("read", "pins.json")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.notes[1].key, "notify.store_corrupt")
+  T.truthy(nc.fs[D .. "/images/orphan.png"])
+  T.falsy(st:commit({ text(B, "b") }))
+  T.eq(nc.fs[D .. "/pins.json"], before)
+end)
+
+T.test("a failing images listing skips reconcile and orphan removal", function()
+  local nc, st = setup({ image(B, "png") })
+  put(nc, "images/orphan.png")
+  nc.failOn("list", "/images")
+  T.truthy(runLoad(st, nc))
+  T.eq(ids(st.list), { B })
+  T.truthy(nc.fs[D .. "/images/orphan.png"])
+end)
+
+T.test("a save failure after reconcile keeps memory reduced and marks it dirty", function()
+  local nc, st = setup({ text(A, "a"), image(B, "png") })
+  local before = nc.fs[D .. "/pins.json"]
+  nc.failOn("write", "pins.json.tmp")
+  T.truthy(runLoad(st, nc))
+  T.eq(ids(st.list), { A })
+  T.truthy(st.dirty)
+  T.eq(nc.fs[D .. "/pins.json"], before)
+  nc.clearFailures()
+  T.truthy(st:commit(st.list))
+  T.eq(ids(stored(nc)), { A })
+  T.falsy(st.dirty)
 end)
 
 T.finish()
