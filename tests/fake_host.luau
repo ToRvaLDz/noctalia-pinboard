@@ -128,7 +128,6 @@ function M.new(entries)
     copies = {}, -- every successful copyToClipboard
     warnings = {},
     violations = {}, -- host contract errors, re-raised by the next drain
-    lastSubst = {},
     clipboardOk = true,
     dataDir = "/data/torvaldz/pinboard",
     settings = { max_image_mb = 10 }, -- plugin.toml [[setting]] defaults
@@ -783,6 +782,8 @@ function M:_bindings(rt, hostId)
   end
 
   -- R6 notifications (luau_host.cpp:944-966). A click is h:action.
+  -- Stricter than the host on purpose: title and body must be strings here,
+  -- while the host's luaL_checkstring/optstring also accept numbers (945-946).
   local function notifier(kind, api)
     return function(title, body, options)
       if type(title) ~= "string" then
@@ -796,7 +797,6 @@ function M:_bindings(rt, hostId)
         kind = kind,
         title = title,
         body = body or "",
-        subst = h.lastSubst[body],
         options = parsed,
         rt = rt.name,
       })
@@ -806,6 +806,8 @@ function M:_bindings(rt, hostId)
   nc.notifyError = notifier("error", "noctalia.notifyError")
 
   -- R7 (luau_host.cpp:968-985): false when the text or the mime is empty.
+  -- Stricter than the host on purpose: both must be strings, while the host's
+  -- luaL_checkstring also accepts numbers (968-972).
   nc.copyToClipboard = function(text, mime)
     if type(text) ~= "string" or type(mime) ~= "string" then
       violation(h, "bad argument to 'copyToClipboard' (string expected)")
@@ -936,7 +938,6 @@ function M:_bindings(rt, hostId)
   -- (translations are not under test) and records the substitutions.
   nc.tr = function(key, subst)
     table.insert(rt.trCalls, { key = key, subst = subst })
-    h.lastSubst[key] = subst
     return key
   end
   nc.commandExists = function(name) -- luau_host.cpp:366
@@ -1072,7 +1073,6 @@ function M:start(name)
     trCalls = {},
     hostId = 0,
     pending = 0,
-    gen = 1,
     isOpen = false,
     openGen = 0,
     openContext = "",
@@ -1107,7 +1107,6 @@ function M:reload(name)
   if rt == nil then
     error("no runtime named " .. tostring(name), 2)
   end
-  rt.gen += 1
   rt.mailbox = {}
   rt.updateQueued = false
   self:_removeWatchers(rt)
