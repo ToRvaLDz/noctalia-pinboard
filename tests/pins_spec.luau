@@ -119,6 +119,11 @@ T.test("decode rejects a wrong version or a non-list as fully corrupt", function
   T.eq(pins.decode(nil), nil)
 end)
 
+T.test("decode counts a text record with invalid UTF-8 as invalid", function()
+  local list, invalid = pins.decode(doc({ text(A, "ok"), text(B, "\x80abc"), text(C, "caf\xc3") }))
+  T.eq({ #list, invalid, list[1].id }, { 1, 2, A })
+end)
+
 T.test("decode drops invalid records and counts them", function()
   local escaping = image(B, "png")
   escaping.file = "../../x.png"

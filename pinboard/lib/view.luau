@@ -17,7 +17,13 @@ function M.preview(text)
   if first == nil then
     return ""
   end
-  local cutAt = utf8.offset(text, M.PREVIEW_MAX_CHARS + 1, first)
+  -- utf8.offset raises when `first` is a continuation byte; stored pins are
+  -- valid UTF-8, so this only guards against a bad text reaching the panel:
+  -- fall back to a cut by bytes.
+  local ok, cutAt = pcall(utf8.offset, text, M.PREVIEW_MAX_CHARS + 1, first)
+  if not ok then
+    cutAt = first + M.PREVIEW_MAX_CHARS < #text + 1 and first + M.PREVIEW_MAX_CHARS or nil
+  end
   local shown = cutAt ~= nil and text:sub(first, cutAt - 1) or text:sub(first)
   shown = shown:gsub("\r\n", "\n"):gsub("\t", " ")
   if cutAt ~= nil and cutAt <= #text then

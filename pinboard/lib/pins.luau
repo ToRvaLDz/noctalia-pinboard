@@ -150,6 +150,9 @@ local function decodeText(rec)
   if type(rec.text) ~= "string" or type(rec.created) ~= "number" then
     return nil
   end
+  if utf8.len(rec.text) == nil then
+    return nil
+  end
   return { id = rec.id, kind = "text", text = rec.text, created = rec.created }
 end
 

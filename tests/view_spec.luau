@@ -39,6 +39,15 @@ T.test("preview of a 1 MiB text stays bounded", function()
   T.eq(utf8.len(out), 501)
 end)
 
+T.test("preview does not raise on invalid UTF-8", function()
+  local ok, out = pcall(view.preview, "\x80abc")
+  T.eq(ok, true)
+  T.eq(type(out), "string")
+  T.eq(view.preview("  \x80abc"):sub(-3), "abc")
+  T.eq(#view.preview(string.rep("\x80", 900)) <= 500 + #ELLIPSIS, true)
+end)
+
+
 local function text(id, s)
   return { id = id, kind = "text", text = s, created = 1 }
 end
