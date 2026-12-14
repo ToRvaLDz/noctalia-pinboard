@@ -228,6 +228,10 @@ function M:restorePin(id)
   end
   local pin = entry.pin
   local base = pin.kind == "image" and pin.file:match("[^/]+$") or nil
+  if self:alreadyPinned(pin) then
+    self:discardTrashed(id, base)
+    return "duplicate"
+  end
   if base ~= nil then
     nc.renameFile(self:path("trash/" .. base), self:path(pin.file))
   end
@@ -237,10 +241,29 @@ function M:restorePin(id)
   end
   self.list = list
   self.dirty = false
+  self:discardTrashed(id, nil)
+  return "restored"
+end
+
+-- The same text or image sha is pinned again meanwhile.
+function M:alreadyPinned(pin)
+  local pins = self.deps.pins
+  if pin.kind == "image" then
+    return pins.findSha(self.list, pin.sha256) ~= nil
+  end
+  return pins.findText(self.list, pin.text) ~= nil
+end
+
+-- Drops the staged json (and image, unless it went back) and the records of a
+-- delete that is settled; removal is best effort.
+function M:discardTrashed(id, imageBase)
+  local nc = self.deps.nc
   nc.removeFile(self:path("trash/" .. id .. ".json"))
+  if imageBase ~= nil then
+    nc.removeFile(self:path("trash/" .. imageBase))
+  end
   self.trashed[id] = nil
   self.trashIds[id] = nil
-  return "restored"
 end
 
 -- Steps 1 and 2 of a delete. Returns { json = true, image = bool } or nil.
