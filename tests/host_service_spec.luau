@@ -226,6 +226,12 @@ T.test("ipc: dump logs the published snapshot", function()
   T.truthy(logged(svc, "dump rev=2 ready=true imagesSupported=true count=2 ids=" .. A .. "," .. B .. " limit=10MB"))
 end)
 
+T.test("dump through the command key logs the same snapshot as the IPC event", function()
+  local h, svc = boot({ text(A), text(B) })
+  writer(h, svc, "panel")("dump")
+  T.truthy(logged(svc, "dump rev=2 ready=true imagesSupported=true count=2 ids=" .. A .. "," .. B .. " limit=10MB"))
+end)
+
 T.test("ipc: delete <id> and restore <id> go through the same path as the command key", function()
   local h, svc = boot({ text(A), text(B) })
   svc:ipc("delete", A)

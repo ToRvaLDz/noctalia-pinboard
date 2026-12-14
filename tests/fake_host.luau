@@ -585,8 +585,8 @@ end
 
 -- R5: a hang is ended once the clock reaches start + the clamped timeout.
 -- Result { timedOut = true, exitCode = 143 }: SIGTERM then SIGKILL to the
--- whole process group (process.cpp:344-360, group set at 474-476), timedOut
--- (539-541), exit code 128 + signal (305-311). The kill rolls nothing back, so
+-- whole process group (process.cpp:343-360, group set at 475), timedOut
+-- (539), exit code 128 + signal (304-311). The kill rolls nothing back, so
 -- the fake applies exactly the effects the runner scripted and invents none.
 function M:_expireHangs()
   for _, proc in ipairs(self.procs) do
@@ -1027,7 +1027,7 @@ function M:_require(path)
   return mod
 end
 
--- Builds the VM of a runtime: new hostId (luau_host.cpp:2668), new env, the
+-- Builds the VM of a runtime: new hostId (luau_host.cpp:2667), new env, the
 -- entry loaded over the same store and disk.
 function M:_load(rt)
   self.nextHostId += 1
@@ -1094,7 +1094,7 @@ end
 --  2. the old VM's watchers go, onExit(0, "reload") is called if the entry
 --     defines it, and the VM is dropped (1091-1115);
 --  3. a new host with a new hostId loads the entry again (959; luau_host.cpp
---     :2668), over the same store and disk;
+--     :2667), over the same store and disk;
 --  4. late async results of the old hostId reach no callback (775-790);
 --  5. processes the old VM started keep running and keep counting (luau_host
 --     .cpp:2884-2889), see M:settle;
