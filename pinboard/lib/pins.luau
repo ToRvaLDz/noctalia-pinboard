@@ -259,11 +259,28 @@ end
 
 local ID_ACTIONS = { delete = true, copy = true, restore = true }
 
+-- "before:<id>" or "after:<id>"; the anchor must be a valid id other than `id`.
+local function parseMove(id, arg)
+  if not M.isValidId(id) then
+    return nil, "invalid id"
+  end
+  local place, anchor = nil, nil
+  if type(arg) == "string" then
+    place, anchor = arg:match("^(%l+):(.+)$")
+  end
+  if (place ~= "before" and place ~= "after") or not M.isValidId(anchor) or anchor == id then
+    return nil, "invalid move"
+  end
+  return { action = "move", id = id, place = place, anchor = anchor }
+end
+
 -- The single strict parser, shared by IPC (after splitPayload) and the
 -- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
-function M.parseCommand(action, id)
+function M.parseCommand(action, id, arg)
   if action == "pin" or action == "dump" then
     return { action = action }
+  elseif action == "move" then
+    return parseMove(id, arg)
   elseif type(action) == "string" and ID_ACTIONS[action] then
     if M.isValidId(id) then
       return { action = action, id = id }

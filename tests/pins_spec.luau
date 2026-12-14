@@ -211,6 +211,25 @@ T.test("parseCommand accepts delete, copy and restore only for a valid id", func
   end
 end)
 
+T.test("parseCommand accepts move with a before or after anchor", function()
+  T.eq(pins.parseCommand("move", A, "before:" .. B), { action = "move", id = A, place = "before", anchor = B })
+  T.eq(pins.parseCommand("move", A, "after:" .. B), { action = "move", id = A, place = "after", anchor = B })
+end)
+
+T.test("parseCommand rejects a malformed move", function()
+  for _, arg in ipairs({ "", "before:", "before:" .. A, "after:" .. A, "before:../x", "over:" .. B, B, "before:" .. B .. " ", " before:" .. B, "Before:" .. B, 7 }) do
+    local cmd, reason = pins.parseCommand("move", A, arg)
+    T.eq({ cmd, type(reason) }, { nil, "string" }, tostring(arg))
+  end
+  T.eq(pins.parseCommand("move", A, nil), nil)
+  T.eq(pins.parseCommand("move", "bad", "before:" .. B), nil)
+end)
+
+T.test("parseCommand ignores id and arg for pin and dump", function()
+  T.eq(pins.parseCommand("pin", A, "x"), { action = "pin" })
+  T.eq(pins.parseCommand("dump", "x", 3), { action = "dump" })
+end)
+
 T.test("parseCommand rejects unknown actions", function()
   local cmd, reason = pins.parseCommand("rm", A)
   T.eq({ cmd, type(reason) }, { nil, "string" })
