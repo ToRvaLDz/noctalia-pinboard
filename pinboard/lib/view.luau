@@ -74,4 +74,18 @@ function M.dropSlots(ids)
   return slots
 end
 
+-- The seq for this writer's next command. The stored command outlives a
+-- plugin reload, so continuing from it keeps the first click after a reload
+-- above the service's last seen seq; another writer's seq says nothing.
+function M.nextSeq(stored, src, localSeq)
+  local last = localSeq
+  if type(stored) == "table" and (stored.src or "") == src then
+    local seq = stored.seq
+    if type(seq) == "number" and seq >= 1 and seq < math.huge and seq == math.floor(seq) then
+      last = math.max(localSeq, seq)
+    end
+  end
+  return last + 1
+end
+
 return M

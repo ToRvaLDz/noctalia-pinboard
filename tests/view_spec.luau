@@ -108,4 +108,22 @@ T.test("dropSlots of an empty list has no slot", function()
   T.eq(view.dropSlots({}), {})
 end)
 
+
+T.test("nextSeq continues past a stored command of the same writer", function()
+  T.eq(view.nextSeq({ action = "pin", seq = 7, src = "panel" }, "panel", 2), 8)
+  T.eq(view.nextSeq({ action = "pin", seq = 3, src = "panel" }, "panel", 9), 10)
+end)
+
+T.test("nextSeq ignores a stored command of another writer", function()
+  T.eq(view.nextSeq({ seq = 50, src = "widget" }, "panel", 4), 5)
+  T.eq(view.nextSeq({ seq = 50 }, "panel", 4), 5)
+end)
+
+T.test("nextSeq survives a missing or damaged stored command", function()
+  T.eq(view.nextSeq(nil, "panel", 0), 1)
+  for _, bad in ipairs({ "x", 5, true, {}, { src = "panel" }, { src = "panel", seq = "9" }, { src = "panel", seq = 0 / 0 }, { src = "panel", seq = math.huge }, { src = "panel", seq = 2.5 } }) do
+    T.eq(view.nextSeq(bad, "panel", 3), 4, T.show(bad))
+  end
+end)
+
 T.finish()
