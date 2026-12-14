@@ -201,4 +201,75 @@ function M.encode(list)
   return { version = M.VERSION, pins = copy(list) }
 end
 
+local function baseName(file)
+  return file:match("[^/]+$")
+end
+
+local function nameSet(names)
+  local set = {}
+  for _, n in ipairs(names) do
+    set[n] = true
+  end
+  return set
+end
+
+-- Drops image pins whose file is not in `imageNames`. Returns (list, removed).
+function M.reconcile(list, imageNames)
+  local present = nameSet(imageNames)
+  local out, removed = {}, 0
+  for _, pin in ipairs(list) do
+    if pin.kind == "image" and not present[baseName(pin.file)] then
+      removed += 1
+    else
+      table.insert(out, pin)
+    end
+  end
+  return out, removed
+end
+
+-- Names in images/ that no pin references (dotfiles such as .incoming-* too).
+function M.orphans(list, imageNames)
+  local referenced = {}
+  for _, pin in ipairs(list) do
+    if pin.kind == "image" then
+      referenced[baseName(pin.file)] = true
+    end
+  end
+  local out = {}
+  for _, n in ipairs(imageNames) do
+    if not referenced[n] then
+      table.insert(out, n)
+    end
+  end
+  return out
+end
+
+-- Staged images in trash/ whose pin is still listed: a delete that never
+-- reached its commit point (pins.json) and must be undone.
+function M.restorable(list, trashNames)
+  local staged = nameSet(trashNames)
+  local out = {}
+  for _, pin in ipairs(list) do
+    if pin.kind == "image" and staged[baseName(pin.file)] then
+      table.insert(out, baseName(pin.file))
+    end
+  end
+  return out
+end
+
+-- Shared by onIpc(event, payload) and the pinboard.cmd watcher.
+-- Returns {action=...} or (nil, reason).
+function M.parseCommand(action, arg)
+  if action == "pin" or action == "dump" then
+    return { action = action }
+  elseif action == "delete" then
+    local id = M.trim(type(arg) == "string" and arg or "")
+    if M.isValidId(id) then
+      return { action = "delete", id = id }
+    end
+    return nil, "invalid id"
+  end
+  return nil, "unknown action"
+end
+
 return M

@@ -159,4 +159,60 @@ T.test("encode wraps a copy of the list with the version", function()
   T.eq(#list, 1)
 end)
 
+local function baseOf(pin)
+  return pin.file:match("[^/]+$")
+end
+
+T.test("reconcile drops image pins whose file is gone and keeps text pins", function()
+  local list = { text(A, "a"), image(B, "png"), image(C, "jpg") }
+  local out, removed = pins.reconcile(list, { baseOf(list[2]) })
+  T.eq({ #out, removed, out[1].id, out[2].id }, { 2, 1, A, B })
+  T.eq(#list, 3)
+end)
+
+T.test("reconcile keeps everything when all files exist", function()
+  local list = { image(B, "png") }
+  local out, removed = pins.reconcile(list, { baseOf(list[1]) })
+  T.eq({ #out, removed }, { 1, 0 })
+end)
+
+T.test("orphans lists unreferenced names, dotfiles included, never a referenced one", function()
+  local list = { image(B, "png") }
+  local names = { baseOf(list[1]), "orphan.png", ".incoming-x", ".incoming-x.txt" }
+  T.eq(pins.orphans(list, names), { "orphan.png", ".incoming-x", ".incoming-x.txt" })
+  T.eq(pins.orphans(list, { baseOf(list[1]) }), {})
+end)
+
+T.test("restorable finds staged images of pins still listed", function()
+  local list = { text(A, "a"), image(B, "png"), image(C, "jpg") }
+  local trash = { A .. ".json", B .. ".json", B .. ".png", "junk", "other.png" }
+  T.eq(pins.restorable(list, trash), { B .. ".png" })
+  T.eq(pins.restorable(list, {}), {})
+end)
+
+T.test("restorable ignores a staged image whose pin is no longer listed", function()
+  T.eq(pins.restorable({ text(A, "a") }, { B .. ".png" }), {})
+end)
+
+T.test("parseCommand accepts pin and dump and ignores the argument", function()
+  T.eq(pins.parseCommand("pin", ""), { action = "pin" })
+  T.eq(pins.parseCommand("pin", nil), { action = "pin" })
+  T.eq(pins.parseCommand("dump", "x"), { action = "dump" })
+end)
+
+T.test("parseCommand accepts delete only for a valid id, trimmed", function()
+  T.eq(pins.parseCommand("delete", " " .. A .. "\n"), { action = "delete", id = A })
+  for _, bad in ipairs({ "", "../x", "x y", A .. "/..", "19b1" }) do
+    local cmd, reason = pins.parseCommand("delete", bad)
+    T.eq({ cmd, type(reason) }, { nil, "string" }, bad)
+  end
+  T.eq(pins.parseCommand("delete", nil), nil)
+end)
+
+T.test("parseCommand rejects unknown actions", function()
+  local cmd, reason = pins.parseCommand("rm", A)
+  T.eq({ cmd, type(reason) }, { nil, "string" })
+  T.eq(pins.parseCommand(nil, nil), nil)
+end)
+
 T.finish()
