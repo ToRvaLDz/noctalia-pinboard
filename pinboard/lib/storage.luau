@@ -217,6 +217,32 @@ function M:deletePin(id)
   return "failed"
 end
 
+-- Undo of a delete from this session. Returns "restored", "duplicate",
+-- "missing" or "failed". The image goes back before the save, so the list
+-- never shows a pin whose file is absent.
+function M:restorePin(id)
+  local nc, pins = self.deps.nc, self.deps.pins
+  local entry = self.trashed[id]
+  if entry == nil then
+    return "missing"
+  end
+  local pin = entry.pin
+  local base = pin.kind == "image" and pin.file:match("[^/]+$") or nil
+  if base ~= nil then
+    nc.renameFile(self:path("trash/" .. base), self:path(pin.file))
+  end
+  local list = pins.insertAt(self.list, pin, entry.index)
+  if not self:save(list) then
+    return "failed"
+  end
+  self.list = list
+  self.dirty = false
+  nc.removeFile(self:path("trash/" .. id .. ".json"))
+  self.trashed[id] = nil
+  self.trashIds[id] = nil
+  return "restored"
+end
+
 -- Steps 1 and 2 of a delete. Returns { json = true, image = bool } or nil.
 function M:stage(pin)
   local nc = self.deps.nc
