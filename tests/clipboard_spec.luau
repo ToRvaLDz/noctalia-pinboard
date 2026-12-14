@@ -110,4 +110,48 @@ T.test("parseSha256 rejects short, long, non-hex and empty output", function()
   T.eq(clip.parseSha256("sha256sum: x: No such file"), nil)
 end)
 
+local MIB = 1048576
+
+T.test("exceedsLimit is strict at the boundary", function()
+  T.falsy(clip.exceedsLimit(MIB, MIB))
+  T.truthy(clip.exceedsLimit(MIB + 1, MIB))
+  T.falsy(clip.exceedsLimit(0, MIB))
+end)
+
+T.test("formatMb rounds up to one decimal and drops a zero decimal", function()
+  T.eq(clip.formatMb(10 * MIB), "10")
+  T.eq(clip.formatMb(MIB), "1")
+  T.eq(clip.formatMb(MIB + 1), "1.1")
+  T.eq(clip.formatMb(math.floor(1.5 * MIB)), "1.5")
+  T.eq(clip.formatMb(0), "0")
+end)
+
+T.test("imageLimitBytes converts MiB and falls back to 10 on bad values", function()
+  T.eq(clip.imageLimitBytes(1), MIB)
+  T.eq(clip.imageLimitBytes(100), 100 * MIB)
+  T.eq(clip.imageLimitBytes(10), 10 * MIB)
+  for _, bad in ipairs({ 0, 101, -3, 1.5, "5", true }) do
+    T.eq(clip.imageLimitBytes(bad), 10 * MIB, tostring(bad))
+  end
+  T.eq(clip.imageLimitBytes(nil), 10 * MIB)
+end)
+
+T.test("acceptText rejects nil, empty and whitespace-only text", function()
+  T.eq(clip.acceptText(nil), "empty")
+  T.eq(clip.acceptText(""), "empty")
+  T.eq(clip.acceptText(" \t\r\n "), "empty")
+end)
+
+T.test("acceptText caps at exactly 1 MiB", function()
+  T.eq(clip.acceptText(string.rep("a", MIB)), "ok")
+  T.eq(clip.acceptText(string.rep("a", MIB + 1)), "too_large")
+  T.eq(clip.MAX_TEXT_BYTES, MIB)
+end)
+
+T.test("acceptText accepts valid UTF-8 and rejects invalid bytes", function()
+  T.eq(clip.acceptText("caffè ✓"), "ok")
+  T.eq(clip.acceptText("line\n"), "ok")
+  T.eq(clip.acceptText("\xff\xfe"), "not_utf8")
+end)
+
 T.finish()

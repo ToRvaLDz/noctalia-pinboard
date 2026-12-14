@@ -114,4 +114,44 @@ function M.parseSha256(stdout)
   return digest:lower()
 end
 
+local MIB = 1048576
+M.MAX_TEXT_BYTES = MIB
+M.DEFAULT_IMAGE_MB = 10
+
+function M.exceedsLimit(size, limitBytes)
+  return size > limitBytes
+end
+
+-- Rounded up to one decimal so a size just over a limit never prints as equal.
+function M.formatMb(bytes)
+  local tenths = math.ceil(bytes / MIB * 10)
+  if tenths % 10 == 0 then
+    return string.format("%d", tenths // 10)
+  end
+  return string.format("%.1f", tenths / 10)
+end
+
+-- The max_image_mb setting in bytes; anything but an integer 1..100 means 10.
+function M.imageLimitBytes(setting)
+  local mb = M.DEFAULT_IMAGE_MB
+  if type(setting) == "number" and setting == math.floor(setting) and setting >= 1 and setting <= 100 then
+    mb = setting
+  end
+  return mb * MIB
+end
+
+-- Shared by the temp-file path and the clipboardText() fallback.
+function M.acceptText(s)
+  if s == nil or not s:find("%S") then
+    return "empty"
+  end
+  if #s > M.MAX_TEXT_BYTES then
+    return "too_large"
+  end
+  if utf8.len(s) == nil then
+    return "not_utf8"
+  end
+  return "ok"
+end
+
 return M
