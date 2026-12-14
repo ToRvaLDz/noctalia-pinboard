@@ -16,6 +16,7 @@ function M.new(deps)
     skipOrphans = false, -- a damaged load: orphan removal waits for a clean one
     pendingBackup = nil, -- { name, bytes } of a backup copy that failed to write
     blocked = false, -- pins.json could not be read: never overwrite it
+    loaded = false, -- the startup job completed: until then saves are refused
   }, M)
 end
 
@@ -58,7 +59,17 @@ function M:flushBackup()
   return ok
 end
 
+-- Saves are refused until a load has completed: an unfinished load leaves the
+-- list empty, and writing it would replace the real pins.json.
 function M:save(list)
+  if not self.loaded then
+    return false
+  end
+  return self:write(list)
+end
+
+-- The save without the loaded gate, for the startup job itself.
+function M:write(list)
   if self.blocked or not self:flushBackup() then
     return false
   end
@@ -150,7 +161,7 @@ function M:startup(list)
   end
   self.trashIds = {}
   if (changed or self.dirty) and self.pendingBackup == nil then
-    if self:save(list) then
+    if self:write(list) then
       self.dirty = false
     else
       self.dirty = true
@@ -160,6 +171,7 @@ function M:startup(list)
     self.dirty = true
   end
   self.list = list
+  self.loaded = true
 end
 
 -- A damaged pins.json is never renamed away: its bytes are copied to
@@ -172,7 +184,7 @@ function M:quarantine(contents, valid, partial)
   if not self.deps.nc.writeFile(self:path(name), contents) then
     self.pendingBackup = { name = name, bytes = contents }
     self.dirty = true
-  elseif partial and not self:save(valid) then
+  elseif partial and not self:write(valid) then
     self.dirty = true
   end
   return valid

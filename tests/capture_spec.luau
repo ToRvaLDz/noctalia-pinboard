@@ -50,6 +50,7 @@ local function host(opts)
     end
   end
   local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  st.loaded = true -- the startup job is not part of these specs
   local counter = 0
   local d = {
     nc = nc,

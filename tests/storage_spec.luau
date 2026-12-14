@@ -43,6 +43,12 @@ local function setup(store)
   return nc, st
 end
 
+-- Marks a store as loaded for tests that exercise save/commit without a load.
+local function ready(st)
+  st.loaded = true
+  return st
+end
+
 local function stored(nc)
   local data = nc.json.decode(nc.fs[D .. "/pins.json"])
   return pins.decode(data)
@@ -58,6 +64,7 @@ end
 
 T.test("save writes pins.json atomically through a tmp file", function()
   local nc, st = setup()
+  ready(st)
   T.truthy(st:save({ text(A, "a") }))
   T.eq(ids(stored(nc)), { A })
   T.eq(nc.fs[D .. "/pins.json.tmp"], nil)
@@ -65,6 +72,7 @@ end)
 
 T.test("save leaves pins.json untouched when the tmp write fails", function()
   local nc, st = setup({ text(A, "a") })
+  ready(st)
   local before = nc.fs[D .. "/pins.json"]
   nc.failOn("write", "pins.json.tmp")
   T.falsy(st:save({ text(B, "b") }))
@@ -73,6 +81,7 @@ end)
 
 T.test("save removes the tmp file and keeps pins.json when the rename fails", function()
   local nc, st = setup({ text(A, "a") })
+  ready(st)
   local before = nc.fs[D .. "/pins.json"]
   nc.failOn("rename", "pins.json.tmp")
   T.falsy(st:save({ text(B, "b") }))
@@ -82,6 +91,7 @@ end)
 
 T.test("commit replaces memory only after a successful save", function()
   local nc, st = setup()
+  ready(st)
   local list = { text(A, "a") }
   T.truthy(st:commit(list))
   T.eq(ids(st.list), { A })
@@ -186,6 +196,73 @@ T.test("a save failure after reconcile keeps memory reduced and marks it dirty",
   T.truthy(st:commit(st.list))
   T.eq(ids(stored(nc)), { A })
   T.falsy(st.dirty)
+end)
+
+-- A load that never completes must leave the store refusing every save.
+local function pinsJsonRefusedAfter(nc, st)
+  local before = nc.fs[D .. "/pins.json"]
+  T.falsy(st:commit({ text(C, "new") }))
+  T.eq(nc.fs[D .. "/pins.json"], before)
+  T.eq(nc.notes[#nc.notes], { key = "notify.save_failed", subst = nil, err = true })
+  st.list = { text(A, "a") } -- as if a pin were in memory
+  T.eq(st:deletePin(A), "failed")
+  T.eq(nc.fs[D .. "/pins.json"], before)
+end
+
+T.test("a save before any load is refused", function()
+  local nc, st = setup({ text(A, "a") })
+  T.falsy(st.loaded)
+  pinsJsonRefusedAfter(nc, st)
+end)
+
+T.test("a load whose callback errors leaves the store refusing saves", function()
+  local nc, st = setup({ text(A, "a") })
+  nc.json.decode = function()
+    error("boom")
+  end
+  T.falsy(runLoad(st, nc))
+  T.falsy(st.loaded)
+  pinsJsonRefusedAfter(nc, st)
+end)
+
+T.test("a load that expires leaves the store refusing saves, even after a late callback", function()
+  local nc, st = setup({ text(A, "a") })
+  local late
+  nc.readFileAsync = function(_, cb)
+    late = cb
+    return true
+  end
+  local q = Queue.new({ now = nc.nowMs, log = nc.log, maxJobMs = 60000 })
+  q:push(function(ctx)
+    st:load(ctx, function()
+      ctx.done()
+    end)
+  end)
+  nc.time += 60001
+  q:expire()
+  late(nc.fs[D .. "/pins.json"], nil)
+  T.falsy(st.loaded)
+  pinsJsonRefusedAfter(nc, st)
+end)
+
+T.test("a completed load enables saves, also for a missing or corrupt pins.json", function()
+  for _, store in ipairs({ { text(A, "a") }, "{" }) do
+    local nc, st = setup(store)
+    runLoad(st, nc)
+    T.truthy(st.loaded)
+    T.truthy(st:commit({ text(C, "c") }))
+  end
+  local nc, st = setup()
+  runLoad(st, nc)
+  T.truthy(st.loaded)
+  T.truthy(st:commit({ text(C, "c") }))
+end)
+
+T.test("an unreadable pins.json leaves loaded false", function()
+  local nc, st = setup({ text(A, "a") })
+  nc.failOn("read", "pins.json")
+  runLoad(st, nc)
+  T.falsy(st.loaded)
 end)
 
 local BACKUP = D .. "/pins.json.corrupt-1765700000000"
