@@ -1,0 +1,29 @@
+# Pinboard for Noctalia v5: a headless service owns the store of pinned
+# clipboard items and publishes one state snapshot; UI entries (other tickets)
+# are thin clients of it.
+
+id = "torvaldz/pinboard"
+name = "Pinboard"
+version = "1.0.0"
+plugin_api = 56
+author = "ToRvaLDz"
+license = "MIT"
+icon = "pin"
+description = "Pin clipboard text and images to a persistent board."
+tags = ["panel", "service", "clipboard", "notes"]
+dependencies = ["wl-paste", "wl-copy"]
+
+# Plugin-level: read by the service at every image capture
+[[setting]]
+key = "max_image_mb"
+type = "int"
+label_key = "settings.max_image_mb.label"
+description_key = "settings.max_image_mb.description"
+default = 10
+min = 1
+max = 100
+step = 1
+
+[[service]]
+id = "service"
+entry = "service.luau"

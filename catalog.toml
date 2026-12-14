@@ -1,0 +1,13 @@
+# Noctalia v5 plugin source index.
+[[plugin]]
+id           = "torvaldz/pinboard"
+name         = "Pinboard"
+version      = "1.0.0"
+author       = "ToRvaLDz"
+license      = "MIT"
+icon         = "pin"
+description  = "Pin clipboard text and images to a persistent board."
+deprecated   = false
+plugin_api   = 56
+tags         = ["panel", "service", "clipboard", "notes"]
+dependencies = ["wl-paste", "wl-copy"]

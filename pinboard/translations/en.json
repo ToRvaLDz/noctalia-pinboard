@@ -1,0 +1,21 @@
+{
+  "notify": {
+    "title": "Pinboard",
+    "empty": "The clipboard is empty",
+    "nothing_pinnable": "Nothing pinnable in the clipboard",
+    "too_large": "Image is {size} MB, over the {limit} MB limit",
+    "text_too_large": "Text is too large to pin",
+    "text_not_utf8": "Text is not valid UTF-8",
+    "no_wl_clipboard": "wl-clipboard is missing: only text can be pinned",
+    "capture_failed": "Could not read the clipboard",
+    "save_failed": "Could not save the pinboard",
+    "delete_failed": "Could not delete the pin",
+    "store_corrupt": "The pinboard store was damaged; a copy of the original was kept"
+  },
+  "settings": {
+    "max_image_mb": {
+      "label": "Maximum image size",
+      "description": "Largest image that can be pinned (MiB)"
+    }
+  }
+}
