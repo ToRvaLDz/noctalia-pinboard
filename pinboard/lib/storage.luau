@@ -12,6 +12,7 @@ function M.new(deps)
     dir = deps.dir,
     list = {},
     trashIds = {}, -- ids staged in trash/ (live in memory only)
+    trashed = {}, -- id -> { pin, index } of deletes that can still be restored
     dirty = false, -- memory holds something pins.json does not
     skipOrphans = false, -- a damaged load: orphan removal waits for a clean one
     pendingBackup = nil, -- { name, bytes } of a backup copy that failed to write
@@ -162,6 +163,7 @@ function M:startup(list)
     self:removeAll("trash", purge)
   end
   self.trashIds = {}
+  self.trashed = {}
   if (changed or self.dirty) and self.pendingBackup == nil then
     if self:write(list) then
       self.dirty = false
@@ -208,6 +210,7 @@ function M:deletePin(id)
   if staged ~= nil and self:save(pins.remove(self.list, id)) then
     self.list = pins.remove(self.list, id)
     self.dirty = false
+    self.trashed[id] = { pin = pin, index = index }
     return "deleted"
   end
   self:rollback(pin, staged, wasReserved)
