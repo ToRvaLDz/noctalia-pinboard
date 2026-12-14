@@ -133,4 +133,31 @@ T.test("hasHistory is false for nil and false and true for a node", function()
   T.eq(view.hasHistory({ type = "box", props = {}, children = {} }), true)
 end)
 
+
+-- The host's ui.* constructors are plain table-taggers; a fake with the same
+-- shape is enough to inspect the tree paneRoot builds.
+local function fakeUi()
+  local ui = {}
+  for _, name in ipairs({ "row", "column", "box" }) do
+    ui[name] = function(props, children)
+      return { type = name, props = props or {}, children = children or {} }
+    end
+  end
+  return ui
+end
+
+local TABS = { type = "box", props = { tag = "tabs" }, children = {} }
+local HISTORY = { type = "box", props = { tag = "history" }, children = {} }
+
+T.test("paneRoot without a history column is one flexible tabs pane", function()
+  local root = view.paneRoot(fakeUi(), nil, TABS)
+  T.eq(root.type, "row")
+  T.eq(root.props.flexGrow, 1)
+  T.eq(#root.children, 1)
+  local pane = root.children[1]
+  T.eq(pane.type, "column")
+  T.eq(pane.props, { flexGrow = 1 })
+  T.eq(pane.children, { TABS })
+end)
+
 T.finish()

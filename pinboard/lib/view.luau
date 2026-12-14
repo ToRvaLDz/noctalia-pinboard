@@ -95,4 +95,23 @@ function M.hasHistory(history)
   return history ~= nil and history ~= false
 end
 
+-- Pane arithmetic, host-verified (panel_manager.cpp: the host insets every
+-- decorated panel's content by Style::panelPadding on each side):
+--   760 (PANEL_WIDTH, plugin.toml) - 2 x 14 (HOST_PANEL_PADDING) = 732 content
+--   with the history column: 300 + 12 + 420 = 732
+--   without it: the row has one child, no gap applies, the tabs pane is 732
+-- The documentation constants are checked against plugin.toml in Verify; the
+-- root adds no padding of its own.
+M.PANEL_WIDTH = 760
+M.HOST_PANEL_PADDING = 14
+
+-- The panel's root tree. historyNode is whatever the history hook returned
+-- (nil or false: no column); tabsNode is the tabs pane content. `ui` is the
+-- host's constructor table, injected so this stays pure.
+function M.paneRoot(ui, historyNode, tabsNode)
+  local children = {}
+  table.insert(children, ui.column({ flexGrow = 1 }, { tabsNode }))
+  return ui.row({ flexGrow = 1 }, children)
+end
+
 return M
