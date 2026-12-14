@@ -69,6 +69,13 @@ function M.prepend(list, pin)
   return out
 end
 
+-- Puts `pin` at `index`, clamped to 1..#list+1. Never mutates the input.
+function M.insertAt(list, pin, index)
+  local out = copy(list)
+  table.insert(out, math.max(1, math.min(index, #out + 1)), pin)
+  return out
+end
+
 function M.indexOf(list, id)
   for i, pin in ipairs(list) do
     if pin.id == id then

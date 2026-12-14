@@ -340,4 +340,16 @@ T.test("move with an unknown id or anchor returns an unchanged copy", function()
   T.truthy(out ~= list)
 end)
 
+T.test("insertAt puts a pin at an index and clamps out-of-range ones", function()
+  local list = { text(A, "a"), text(B, "b") }
+  T.eq(order(pins.insertAt(list, text(C, "c"), 1)), { C, A, B })
+  T.eq(order(pins.insertAt(list, text(C, "c"), 2)), { A, C, B })
+  T.eq(order(pins.insertAt(list, text(C, "c"), 3)), { A, B, C })
+  T.eq(order(pins.insertAt(list, text(C, "c"), 99)), { A, B, C })
+  T.eq(order(pins.insertAt(list, text(C, "c"), 0)), { C, A, B })
+  T.eq(order(pins.insertAt(list, text(C, "c"), -4)), { C, A, B })
+  T.eq(order(pins.insertAt({}, text(C, "c"), 5)), { C })
+  T.eq(order(list), { A, B })
+end)
+
 T.finish()
