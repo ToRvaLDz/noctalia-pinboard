@@ -1,0 +1,109 @@
+#!/bin/sh
+# Mutation check of the host specs: each row below breaks one literal of an
+# entry in memory (pinboard/ is never written) and the spec that guards it
+# must fail. Run it after tests/run.sh; it exits 0 only if every mutation was
+# caught, and 1 when one survived, did not apply or the baseline is red.
+#
+# A mutation is caught only by a real test failure: a non-zero exit with a
+# "FAIL " line in the output, so a crash of the harness is never read as a
+# caught mutation. Each literal must occur exactly once in its entry, so a
+# refactor of the entry fails loudly with "did not apply" instead of passing.
+#
+# Rows: spec | entry | literal to replace | replacement (leading spaces count)
+cd "$(dirname "$0")/.." || exit 1
+
+ROWS=$(cat <<'ROWS_END'
+host_service_spec.luau|service|if res.timedOut then|if false then
+host_service_spec.luau|service|      notifyDeleted(id)|
+host_service_spec.luau|service|  if accepted then|  if true then
+host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
+host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
+ROWS_END
+)
+
+# Occurrences of $MUT_FROM in the file given as $1 (literal, not a pattern).
+occurrences() {
+  awk '
+    { buf = buf $0 "\n" }
+    END {
+      from = ENVIRON["MUT_FROM"]
+      n = 0
+      while ((i = index(buf, from)) > 0) {
+        n++
+        buf = substr(buf, i + length(from))
+      }
+      print n
+    }' "$1"
+}
+
+# The file given as $1 with the first $MUT_FROM replaced by $MUT_TO.
+mutated() {
+  awk '
+    { buf = buf $0 "\n" }
+    END {
+      from = ENVIRON["MUT_FROM"]
+      to = ENVIRON["MUT_TO"]
+      i = index(buf, from)
+      printf "%s%s%s", substr(buf, 1, i - 1), to, substr(buf, i + length(from))
+    }' "$1"
+}
+
+# Runs one host spec with the given entry sources; prints its output.
+run_spec() {
+  luau "tests/$1" -a service "$2" panel "$3"
+}
+
+service=$(cat pinboard/service.luau) || exit 1
+panel=$(cat pinboard/panel.luau) || exit 1
+
+status=0
+for spec in $(echo "$ROWS" | cut -d'|' -f1 | sort -u); do
+  if ! run_spec "$spec" "$service" "$panel" >/dev/null 2>&1; then
+    echo "baseline: $spec fails without any mutation"
+    status=1
+  fi
+done
+[ "$status" -eq 0 ] || exit 1
+
+n=0
+OLD_IFS=$IFS
+IFS='
+'
+for row in $ROWS; do
+  IFS='|'
+  # shellcheck disable=SC2086
+  set -- $row
+  IFS=$OLD_IFS
+  spec=$1
+  entry=$2
+  from=$3
+  to=$4
+  n=$((n + 1))
+  file="pinboard/$entry.luau"
+  MUT_FROM=$from
+  MUT_TO=$to
+  export MUT_FROM MUT_TO
+  count=$(occurrences "$file")
+  if [ "$count" -ne 1 ]; then
+    echo "mutation $n did not apply: '$from' occurs $count times in $file"
+    status=1
+    continue
+  fi
+  changed=$(mutated "$file")
+  if [ "$entry" = service ]; then
+    out=$(run_spec "$spec" "$changed" "$panel" 2>&1)
+  else
+    out=$(run_spec "$spec" "$service" "$changed" 2>&1)
+  fi
+  code=$?
+  if [ "$code" -ne 0 ] && printf '%s\n' "$out" | grep -q '^FAIL '; then
+    echo "mutation $n caught by $spec: $from"
+  else
+    echo "mutation $n SURVIVED in $spec (exit $code): $from"
+    status=1
+  fi
+  IFS='
+'
+done
+IFS=$OLD_IFS
+exit $status
