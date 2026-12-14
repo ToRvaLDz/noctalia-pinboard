@@ -1162,4 +1162,53 @@ function M:action(note, actionId)
   end)
 end
 
+-- Fixtures of the pinboard plugin ---------------------------------------
+
+function M.textPin(id, text)
+  return { id = id, kind = "text", text = text, created = 1 }
+end
+
+function M.imagePin(id)
+  return {
+    id = id,
+    kind = "image",
+    file = "images/" .. id .. ".png",
+    mime = "image/png",
+    size = 3,
+    sha256 = string.rep("ab", 32),
+    created = 1,
+  }
+end
+
+-- Writes pins.json as the service stores it, and the file of every image pin.
+function M:seedPins(list)
+  self:putFile(self.dataDir .. "/pins.json", Json.encode({ version = 1, pins = list }))
+  for _, pin in ipairs(list) do
+    if pin.kind == "image" then
+      self:putFile(self.dataDir .. "/" .. pin.file, "png")
+    end
+  end
+end
+
+-- Puts a value into the state store before any entry starts (no watchers yet).
+function M:setState(key, value)
+  self:_stateSet(key, Json.encode(value))
+end
+
+-- The published snapshot, decoded (nil before the first publish).
+function M:snapshot()
+  local json = self.state["pinboard.snapshot"]
+  return json ~= nil and (Json.decode(json)) or nil
+end
+
+-- The ids stored in pins.json, top first.
+function M:storedIds()
+  local bytes = self.nc.fs[self.dataDir .. "/pins.json"]
+  local ids = {}
+  for i, pin in ipairs((bytes ~= nil and Json.decode(bytes) or { pins = {} }).pins) do
+    ids[i] = pin.id
+  end
+  return ids
+end
+
 return M
