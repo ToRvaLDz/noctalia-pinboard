@@ -88,4 +88,11 @@ function M.nextSeq(stored, src, localSeq)
   return last + 1
 end
 
+-- The single presence rule of the history column hook: nil and false mean
+-- "no column". paneRoot and the panel's render both ask this, and nothing else
+-- compares the hook's value.
+function M.hasHistory(history)
+  return history ~= nil and history ~= false
+end
+
 return M

@@ -126,4 +126,11 @@ T.test("nextSeq survives a missing or damaged stored command", function()
   end
 end)
 
+
+T.test("hasHistory is false for nil and false and true for a node", function()
+  T.eq(view.hasHistory(nil), false)
+  T.eq(view.hasHistory(false), false)
+  T.eq(view.hasHistory({ type = "box", props = {}, children = {} }), true)
+end)
+
 T.finish()
