@@ -1,0 +1,417 @@
+--!nonstrict
+-- Pinboard panel: one wide attached panel. An optional history column sits on
+-- the left (a fixed slot, filled by another ticket) and the tabs (Fissati,
+-- Note) take the rest, the whole content width when there is no column.
+--
+-- The panel is a thin client of the service: it reads the published snapshot
+-- (pinboard.snapshot) and sends small commands through the state key
+-- pinboard.cmd. It never touches the store itself.
+--
+-- Colours map the approved mockup onto the host's theme roles; sizes that the
+-- ui.* props can express (heights, radii, gaps, paddings) are the mockup's.
+
+local pins = require("./lib/pins.luau")
+local view = require("./lib/view.luau")
+
+local SNAPSHOT_KEY = "pinboard.snapshot"
+local CMD_KEY = "pinboard.cmd"
+local TAB_KEY = "pinboard.open_tab"
+local TAB_PINS = "pins"
+local TAB_NOTES = "notes"
+local DRAG_TYPE = "pinboard-pin"
+
+local isOpen = false
+local snapshot = nil
+local tab = TAB_PINS
+local query = ""
+local inputKey = 0
+local seq = 0
+local searchIndex = {}
+local searchIndexRev = nil
+local dataDir = nil
+
+local tr = noctalia.tr
+local render -- defined below; the callbacks that re-render are built before it
+
+-- The history column is filled by another ticket (#21). It is evaluated once
+-- per render, and view.hasHistory is the one rule that decides whether the
+-- slot exists: nil or false means there is no column.
+local function historyColumn(): any?
+  return nil
+end
+
+local function sendCmd(action, id, arg)
+  seq = view.nextSeq(noctalia.state.get(CMD_KEY), "panel", seq)
+  noctalia.state.set(CMD_KEY, { action = action, id = id, arg = arg, seq = seq, src = "panel" })
+end
+
+local function copyAndClose(id)
+  sendCmd("copy", id)
+  panel.close()
+end
+
+local function snapshotHas(id)
+  if type(snapshot) ~= "table" or not pins.isValidId(id) then
+    return false
+  end
+  return pins.indexOf(snapshot.pins or {}, id) ~= nil
+end
+
+-- Thumbnail path: only a file that is exactly the canonical name for the id.
+local function imagePath(pin)
+  local ext = pin.file:match("%.(%a+)$")
+  if ext == nil or pins.imageFile(pin.id, ext) ~= pin.file then
+    return nil
+  end
+  if dataDir == nil then
+    dataDir = noctalia.pluginDataDir()
+  end
+  return dataDir ~= nil and (dataDir .. "/" .. pin.file) or nil
+end
+
+local function isReady()
+  return type(snapshot) == "table" and snapshot.ready == true
+end
+
+local function visiblePins()
+  if not isReady() then
+    return {}
+  end
+  local list = snapshot.pins or {}
+  if pins.trim(query) == "" then
+    return list
+  end
+  if searchIndexRev ~= snapshot.rev then
+    searchIndex = view.buildIndex(list)
+    searchIndexRev = snapshot.rev
+  end
+  return view.filter(list, searchIndex, query)
+end
+
+-- Centered message used by the loading, empty, no-match and Note states.
+local function stateBlock(glyph, glyphSize, glyphColor, title, hint)
+  local body = {
+    ui.glyph({ name = glyph, size = glyphSize, color = glyphColor }),
+    ui.label({ text = title, fontSize = 15, fontWeight = "semibold", maxLines = 2, textAlign = "center" }),
+  }
+  if hint ~= nil then
+    table.insert(body, ui.label({
+      text = hint,
+      fontSize = 13,
+      color = "on_surface_variant",
+      maxWidth = 420,
+      textAlign = "center",
+    }))
+  end
+  return ui.column({ flexGrow = 1, align = "center", justify = "center", gap = 10, paddingH = 24 }, body)
+end
+
+local function tabButton(id, label)
+  local selected = tab == id
+  return ui.row({
+    key = "tab:" .. id,
+    flexGrow = 1,
+    height = 32,
+    radius = 9,
+    fill = selected and "primary" or nil,
+    align = "center",
+    justify = "center",
+    onClick = function()
+      tab = id
+      render()
+    end,
+  }, {
+    ui.label({
+      text = label,
+      fontSize = 13,
+      fontWeight = selected and "semibold" or "medium",
+      color = selected and "on_primary" or "on_surface_variant",
+    }),
+  })
+end
+
+local function tabBar()
+  return ui.row({ key = "tabs", gap = 4, padding = 4, radius = 12, fill = "surface_container" }, {
+    tabButton(TAB_PINS, tr("panel.tab_pins")),
+    tabButton(TAB_NOTES, tr("panel.tab_notes")),
+  })
+end
+
+local function pinButton(enabled)
+  local fill = enabled and "primary_container" or "surface_container"
+  local color = enabled and "on_primary_container" or "on_surface_variant/0.6"
+  return ui.row({
+    key = "pin-current",
+    height = 40,
+    radius = 10,
+    fill = fill,
+    align = "center",
+    justify = "center",
+    gap = 8,
+    onClick = enabled and function()
+      sendCmd("pin")
+    end or nil,
+  }, {
+    ui.glyph({ name = "pin", size = 16, color = color }),
+    ui.label({ text = tr("panel.pin_current"), fontSize = 13, fontWeight = "semibold", color = color }),
+  })
+end
+
+local function searchField(enabled)
+  return ui.row({
+    key = "search-field",
+    height = 40,
+    radius = 10,
+    fill = "shadow/0.25",
+    border = "outline_variant",
+    borderWidth = 1,
+    paddingH = 12,
+    gap = 8,
+    align = "center",
+  }, {
+    ui.glyph({ name = "search", size = 16, color = "on_surface_variant" }),
+    ui.input({
+      key = "search:" .. inputKey,
+      flexGrow = 1,
+      value = query,
+      placeholder = tr("panel.search_placeholder"),
+      fontSize = 13,
+      frameVisible = false,
+      focus = true,
+      enabled = enabled,
+      onChange = function(text)
+        query = text
+        render()
+      end,
+    }),
+  })
+end
+
+local function banner()
+  return ui.row({
+    key = "banner",
+    fill = "tertiary_container",
+    radius = 10,
+    paddingH = 12,
+    paddingV = 10,
+    gap = 10,
+    align = "start",
+  }, {
+    ui.glyph({ name = "alert-triangle", size = 16, color = "on_tertiary_container" }),
+    ui.label({ text = tr("panel.no_wl_clipboard"), fontSize = 12, color = "on_tertiary_container", flexGrow = 1 }),
+  })
+end
+
+local function openPinMenu(id)
+  panel.openContextMenu({
+    items = {
+      { id = "copy", label = tr("panel.copy") },
+      { id = "delete", label = tr("panel.delete") },
+    },
+    onActivate = "onPinMenu",
+    context = id,
+  })
+end
+
+-- What a row shows: the thumbnail of an image, the two-line preview of a text.
+local function rowContent(pin)
+  if pin.kind ~= "image" then
+    return ui.label({ text = view.preview(pin.text), fontSize = 13, maxLines = 2, flexGrow = 1 })
+  end
+  local path = imagePath(pin)
+  if path == nil then
+    return ui.box({ width = 96, height = 64, radius = 8, fill = "surface_container_high" })
+  end
+  return ui.image({ path = path, width = 96, height = 64, radius = 8, fit = "cover" })
+end
+
+-- Left offset inside the row: 12 for a text row, 8 for a thumbnail row. The
+-- row already pads 6, and the content area adds the rest.
+local function contentPadding(pin)
+  return pin.kind == "image" and 2 or 6
+end
+
+local function pinRow(pin, draggable)
+  local id = pin.id
+  local content
+  if draggable then
+    content = ui.dragSource({
+      key = "drag:" .. id,
+      flexGrow = 1,
+      paddingH = contentPadding(pin),
+      align = "center",
+      dragType = DRAG_TYPE,
+      payload = id,
+      grabCursor = false,
+      previewAncestor = 1,
+      liftFromLayout = true,
+      onClick = function()
+        copyAndClose(id)
+      end,
+    }, { rowContent(pin) })
+  else
+    content = ui.row({
+      key = "body:" .. id,
+      flexGrow = 1,
+      paddingH = contentPadding(pin),
+      align = "center",
+      onClick = function()
+        copyAndClose(id)
+      end,
+    }, { rowContent(pin) })
+  end
+  return ui.row({
+    key = "row:" .. id,
+    fill = "surface_container",
+    radius = 10,
+    paddingH = 6,
+    paddingV = 8,
+    align = "center",
+  }, {
+    content,
+    ui.button({
+      key = "trash:" .. id,
+      glyph = "trash",
+      glyphSize = 16,
+      variant = "ghost",
+      width = 32,
+      height = 32,
+      tooltip = tr("panel.delete_tooltip"),
+      onClick = function()
+        sendCmd("delete", id)
+      end,
+      onRightClick = function()
+        openPinMenu(id)
+      end,
+    }),
+  })
+end
+
+-- A thin insertion zone: it is the 4 px gap between rows at rest and opens up
+-- to the dragged row's size while a drag targets it.
+local function dropGap(slot, gap)
+  return ui.dropZone({
+    key = "gap:" .. slot,
+    accepts = { DRAG_TYPE },
+    value = slot,
+    height = gap,
+    expandOnDrag = true,
+    hitSlop = 48,
+    onDrop = function(payload, value)
+      sendCmd("move", payload, value)
+    end,
+  })
+end
+
+local function pinList(list, draggable)
+  local children = {}
+  local ids = {}
+  for i, pin in ipairs(list) do
+    ids[i] = pin.id
+  end
+  local slots = draggable and view.dropSlots(ids) or {}
+  for i, pin in ipairs(list) do
+    if draggable then
+      -- edge zones take no room; inner ones are the 4 px gap between rows
+      table.insert(children, dropGap(slots[i], i > 1 and 4 or nil))
+    elseif i > 1 then
+      table.insert(children, ui.box({ key = "space:" .. i, height = 4 }))
+    end
+    table.insert(children, pinRow(pin, draggable))
+  end
+  if draggable and #list > 0 then
+    table.insert(children, dropGap(slots[#list + 1], nil))
+  end
+  return ui.scroll({ key = "list", flexGrow = 1 }, children)
+end
+
+-- The area under the search field: loading, empty, no match or the list.
+local function pinsBody()
+  if not isReady() then
+    return stateBlock("loader-2", 28, "primary", tr("panel.loading"), nil)
+  end
+  if #(snapshot.pins or {}) == 0 then
+    return stateBlock("pin", 40, "on_surface_variant/0.6", tr("panel.empty_title"), tr("panel.empty_hint"))
+  end
+  local list = visiblePins()
+  if #list == 0 then
+    return stateBlock(
+      "search",
+      40,
+      "on_surface_variant/0.6",
+      tr("panel.no_match", { query = pins.trim(query) }),
+      tr("panel.no_match_hint")
+    )
+  end
+  return pinList(list, pins.trim(query) == "")
+end
+
+-- hasHistory tells a tab whether the history column takes part of the width.
+local function pinsTab(hasHistory)
+  local ready = isReady()
+  local body = { pinButton(ready), searchField(ready) }
+  if ready and snapshot.imagesSupported == false then
+    table.insert(body, banner())
+  end
+  table.insert(body, pinsBody())
+  return ui.column({ key = "tab-pins", flexGrow = 1, gap = 8 }, { tabBar(), table.unpack(body) })
+end
+
+local function notesTab(hasHistory)
+  return ui.column({ key = "tab-notes", flexGrow = 1, gap = 8 }, {
+    tabBar(),
+    stateBlock("notes", 40, "on_surface_variant/0.6", tr("panel.notes_placeholder"), tr("panel.notes_placeholder_hint")),
+  })
+end
+
+render = function()
+  if not isOpen then
+    return
+  end
+  local history = historyColumn()
+  local hasHistory = view.hasHistory(history)
+  local tabs = tab == TAB_NOTES and notesTab(hasHistory) or pinsTab(hasHistory)
+  panel.render(view.paneRoot(ui, history, tabs))
+end
+
+noctalia.state.watch(SNAPSHOT_KEY, function(value)
+  snapshot = value
+  render()
+end)
+
+-- The opening tab comes from the IPC context, else from the state key a
+-- widget sets before it opens the panel (read once, then cleared).
+local function openingTab(context)
+  local wanted = context
+  if wanted == nil or wanted == "" then
+    wanted = noctalia.state.get(TAB_KEY)
+    noctalia.state.set(TAB_KEY, "")
+  end
+  return wanted == TAB_NOTES and TAB_NOTES or TAB_PINS
+end
+
+function onOpen(context)
+  isOpen = true
+  snapshot = noctalia.state.get(SNAPSHOT_KEY)
+  tab = openingTab(context)
+  query = ""
+  inputKey += 1
+  render()
+end
+
+function onClose()
+  isOpen = false
+end
+
+-- Context menu of a row. The context is checked against the snapshot: the
+-- menu outlives the render that opened it.
+function onPinMenu(actionId, context)
+  if not snapshotHas(context) then
+    return
+  end
+  if actionId == "copy" then
+    copyAndClose(context)
+  elseif actionId == "delete" then
+    sendCmd("delete", context)
+  end
+end
