@@ -257,6 +257,16 @@ function M.restorable(list, trashNames)
   return out
 end
 
+-- Splits an IPC payload "<id> [arg]" into a trimmed id and arg (nil without one).
+function M.splitPayload(payload)
+  local text = M.trim(type(payload) == "string" and payload or "")
+  local id, rest = text:match("^(%S+)%s+(.+)$")
+  if id == nil then
+    return text, nil
+  end
+  return id, rest
+end
+
 local ID_ACTIONS = { delete = true, copy = true, restore = true }
 
 -- "before:<id>" or "after:<id>"; the anchor must be a valid id other than `id`.
