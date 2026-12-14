@@ -1,0 +1,1125 @@
+--!nonstrict
+-- Self-spec of the fake host (tests/fake_host.luau, tests/fake_ui.luau): every
+-- host rule the fake imitates is asserted here, so the service and panel specs
+-- can trust it. The entries are tiny inline chunks; most checks call the fake
+-- `noctalia` table of a runtime directly (rt.nc).
+local T = require("./assert")
+local FakeHost = require("./fake_host")
+
+local function mk(entries)
+  local map = {}
+  for name, e in pairs(entries) do
+    if type(e) == "string" then
+      e = { src = e }
+    end
+    map[name] = { src = e.src, kind = e.kind or "service", chunk = "@inline/" .. name .. ".luau" }
+  end
+  return FakeHost.new(map)
+end
+
+local function expectViolation(h, fn, pattern)
+  local ok, err = pcall(fn)
+  T.falsy(ok, "the call should raise")
+  T.truthy(tostring(err):find(pattern, 1, true), "error text: " .. tostring(err))
+  T.eq(#h:takeViolations(), 1, "one violation recorded")
+end
+
+local function copyMap(t)
+  local out = {}
+  for k, v in pairs(t) do
+    out[k] = v
+  end
+  return out
+end
+
+-- Bare run: the real entries are missing, so the guard has to raise.
+T.test("new without entry sources raises and points at run.sh", function()
+  local ok, err = pcall(FakeHost.new, nil)
+  T.falsy(ok)
+  T.truthy(tostring(err):find("run tests/run.sh", 1, true), tostring(err))
+  ok, err = pcall(FakeHost.args)
+  T.falsy(ok)
+  T.truthy(tostring(err):find("run tests/run.sh", 1, true), tostring(err))
+end)
+
+T.test("args builds the entries from the runner's name/source pairs", function()
+  local entries = FakeHost.args("service", "x = 1", "panel", "y = 2")
+  T.eq(entries.service.src, "x = 1")
+  T.eq(entries.service.kind, "service")
+  T.eq(entries.service.chunk, "@pinboard/service.luau")
+  T.eq(entries.panel.kind, "panel")
+  T.eq(entries.panel.chunk, "@pinboard/panel.luau")
+end)
+
+-- State (R1, R2) ----------------------------------------------------------
+
+local WATCH = [[
+noctalia.state.watch("k", function(v)
+  noctalia.log("watch " .. tostring(v and v.n))
+end)
+function onExit(code, reason)
+  noctalia.log("exit " .. code .. " " .. reason)
+end
+]]
+
+T.test("state: two sets before a drain give two events with their own values, setter included", function()
+  local h = mk({ a = WATCH, b = WATCH })
+  local a, b = h:start("a"), h:start("b")
+  a.nc.state.set("k", { n = 1 })
+  a.nc.state.set("k", { n = 2 })
+  T.eq(a.logs, {}, "nothing runs before a drain")
+  T.eq(b.logs, {})
+  h:drain()
+  T.eq(a.logs, { "watch 1", "watch 2" })
+  T.eq(b.logs, { "watch 1", "watch 2" })
+end)
+
+T.test("state: setting an equal value twice still gives two events", function()
+  local h = mk({ a = WATCH })
+  local a = h:start("a")
+  a.nc.state.set("k", { n = 7 })
+  a.nc.state.set("k", { n = 7 })
+  h:drain()
+  T.eq(a.logs, { "watch 7", "watch 7" })
+end)
+
+T.test("state: a table changed after set does not leak into the store", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  local value = { n = 1, list = { 1, 2 } }
+  a.nc.state.set("k", value)
+  value.n = 99
+  value.list[1] = 99
+  T.eq(a.nc.state.get("k"), { n = 1, list = { 1, 2 } })
+end)
+
+T.test("state: get returns a copy, or nil for an unknown key", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.nc.state.get("missing"), nil)
+  a.nc.state.set("k", { n = 1 })
+  local got = a.nc.state.get("k")
+  got.n = 5
+  T.eq(a.nc.state.get("k").n, 1)
+  T.truthy(got ~= a.nc.state.get("k"), "a fresh table per get")
+end)
+
+T.test("state: a watch callback gets a freshly decoded copy", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  local seen = {}
+  a.nc.state.watch("k", function(v)
+    table.insert(seen, v)
+  end)
+  local value = { n = 1 }
+  a.nc.state.set("k", value)
+  h:drain()
+  T.eq(seen, { { n = 1 } })
+  T.truthy(seen[1] ~= value)
+end)
+
+T.test("state: the store is shared by the runtimes of the plugin", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  a.nc.state.set("k", { n = 3 })
+  T.eq(b.nc.state.get("k"), { n = 3 })
+end)
+
+-- Reload (R3) ---------------------------------------------------------------
+
+T.test("reload: a queued watch event is dropped and the old watcher is gone", function()
+  local h = mk({ a = WATCH })
+  local a = h:start("a")
+  a.nc.state.set("k", { n = 1 })
+  local reloaded = h:reload("a")
+  T.truthy(reloaded == a, "the runtime handle survives a reload")
+  h:drain()
+  T.eq(a.logs, { "exit 0 reload" }, "the queued event never reaches any VM")
+  a.nc.state.set("k", { n = 2 })
+  h:drain()
+  T.eq(a.logs, { "exit 0 reload", "watch 2" }, "one watcher after the reload, not two")
+end)
+
+T.test("reload: onExit is called with (0, reload)", function()
+  local h = mk({ a = WATCH })
+  local a = h:start("a")
+  h:reload("a")
+  T.eq(a.logs, { "exit 0 reload" })
+end)
+
+T.test("reload: the new VM has a new hostId and a fresh env", function()
+  local h = mk({ a = "x = 1" })
+  local a = h:start("a")
+  local oldEnv, oldId = a.env, a.hostId
+  a.env.x = 2
+  h:reload("a")
+  T.truthy(a.env ~= oldEnv)
+  T.truthy(a.hostId ~= oldId)
+  T.eq(a.env.x, 1)
+end)
+
+T.test("reload: a held runAsync of the old VM runs no callback, but its effect applies and it frees the global count", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return "hold"
+  end
+  local fired = false
+  T.truthy(a.nc.runAsync("wl-copy", function()
+    fired = true
+  end))
+  T.eq(h.inflight, 1)
+  h:reload("a")
+  T.eq(h.inflight, 1, "the process outlives the VM")
+  T.eq(a.pending, 0, "the new VM has its own slots")
+  h:release({
+    effects = function(fs)
+      fs.fs["/tmp/effect"] = "done"
+    end,
+  })
+  h:drain()
+  T.falsy(fired, "no callback for a result of the old VM")
+  T.eq(h.nc.fs["/tmp/effect"], "done")
+  T.eq(h.inflight, 0)
+end)
+
+T.test("reload: a readFileAsync from before the reload is dropped", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h:putFile("/data/x", "bytes")
+  local fired = false
+  T.truthy(a.nc.readFileAsync("/data/x", function()
+    fired = true
+  end))
+  h:reload("a")
+  h:drain()
+  T.falsy(fired)
+end)
+
+T.test("reload: a notification of the old VM calls the global of the new VM", function()
+  local h = mk({ a = [[function onAct(id) noctalia.log("act " .. id .. " " .. tostring(marker)) end]] })
+  local a = h:start("a")
+  a.env.marker = "old"
+  a.nc.notify("t", "b", { actions = { { id = "undo", label = "Undo" } }, onAction = "onAct" })
+  h:reload("a")
+  a.env.marker = "new"
+  h:action(h.notes[1], "undo")
+  h:drain()
+  T.eq(a.logs, { "act undo new" })
+end)
+
+T.test("reload: seeded runtimes are independent, the other one keeps its mailbox", function()
+  local h = mk({ a = WATCH, b = WATCH })
+  local a, b = h:start("a"), h:start("b")
+  a.nc.state.set("k", { n = 1 })
+  h:reload("a")
+  h:drain()
+  T.eq(b.logs, { "watch 1" })
+  T.eq(a.logs, { "exit 0 reload" })
+end)
+
+-- runAsync (R4, R5) -------------------------------------------------------
+
+local RESULT = { exitCode = 0, stdout = "", stderr = "", timedOut = false, stdoutTruncated = false, stderrTruncated = false }
+
+T.test("runAsync: a string command is recorded as /bin/sh -c and delivered only on a drain", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function(cmd, _, timeoutMs)
+    T.eq(cmd, "echo hi")
+    T.eq(timeoutMs, 5000)
+    return { stdout = "hi" }
+  end
+  local got
+  T.truthy(a.nc.runAsync("echo hi", function(res)
+    got = res
+  end))
+  T.eq(h.runs[1].argv, { "/bin/sh", "-c", "echo hi" })
+  T.eq(got, nil, "never inline")
+  h:drain()
+  local expected = copyMap(RESULT)
+  expected.stdout = "hi"
+  T.eq(got, expected)
+end)
+
+T.test("runAsync: an argv table is recorded as given", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.truthy(a.nc.runAsync({ "wl-paste", "--list-types" }, function() end))
+  T.eq(h.runs[1].argv, { "wl-paste", "--list-types" })
+  h:drain()
+end)
+
+T.test("runAsync: the detached form returns true, never calls back and takes no slot", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.truthy(a.nc.runAsync({ "notify-send", "x" }))
+  T.truthy(a.nc.runAsync("true"))
+  T.eq(a.pending, 0)
+  T.eq(h.inflight, 0)
+  T.eq(h.runs[1].detached, true)
+  h:drain()
+end)
+
+T.test("runAsync: a command that is neither string nor table is a violation", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  expectViolation(h, function()
+    a.nc.runAsync(5, function() end)
+  end, "expected a shell command string or argv table")
+end)
+
+T.test("runAsync: an empty command could not start", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.nc.runAsync("", function() end), false)
+  T.eq(a.nc.runAsync({}, function() end), false)
+  T.eq(a.pending, 0)
+end)
+
+T.test("runAsync: the timeout is clamped to 50..60000 and defaults to 5000", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  for _, case in ipairs({ { 10, 50 }, { 99999, 60000 }, { 1234, 1234 }, { nil, 5000 } }) do
+    h.runs = {}
+    a.nc.runAsync("x", function() end, case[1])
+    T.eq(h.runs[1].timeout, case[2], "timeout " .. tostring(case[1]))
+    h:drain()
+  end
+end)
+
+T.test("runAsync: a runner that returns false could not start and takes no slot", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return false
+  end
+  T.eq(a.nc.runAsync("x", function() end), false)
+  T.eq(a.pending, 0)
+  T.eq(h.inflight, 0)
+end)
+
+T.test("runAsync: the 9th held call of one runtime returns false, another runtime can still start one", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  h.runner = function()
+    return "hold"
+  end
+  for _ = 1, 8 do
+    T.truthy(a.nc.runAsync("x", function() end))
+  end
+  T.eq(a.nc.runAsync("x", function() end), false)
+  T.truthy(b.nc.runAsync("x", function() end))
+end)
+
+T.test("runAsync: the 33rd call across runtimes returns false", function()
+  local h = mk({ a = "", b = "", c = "", d = "", e = "" })
+  h.runner = function()
+    return "hold"
+  end
+  for _, name in ipairs({ "a", "b", "c", "d" }) do
+    local rt = h:start(name)
+    for _ = 1, 8 do
+      T.truthy(rt.nc.runAsync("x", function() end))
+    end
+  end
+  T.eq(h.inflight, 32)
+  local e = h:start("e")
+  T.eq(e.nc.runAsync("x", function() end), false, "past the process-wide cap")
+  T.eq(e.pending, 0)
+end)
+
+T.test("runAsync: a slot frees only once its callback has run", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return "hold"
+  end
+  for _ = 1, 8 do
+    a.nc.runAsync("x", function() end)
+  end
+  h:release({})
+  h:settle()
+  T.eq(h.inflight, 7, "the process has ended")
+  T.eq(a.nc.runAsync("x", function() end), false, "its callback has not run yet")
+  h:drain()
+  T.eq(a.pending, 7)
+  T.truthy(a.nc.runAsync("x", function() end))
+end)
+
+T.test("runAsync: a held call keeps its slot until the spec releases it", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return "hold"
+  end
+  local got
+  a.nc.runAsync("x", function(res)
+    got = res
+  end)
+  h:advance(120000)
+  T.eq(got, nil, "a hold never times out")
+  T.eq(h:held(), 1)
+  h:release({ result = { exitCode = 3 } })
+  h:drain()
+  T.eq(got.exitCode, 3)
+  T.eq(h:held(), 0)
+end)
+
+T.test("runAsync: a hang gives timedOut with exit 143, only once advance reaches the deadline", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return { hang = true }
+  end
+  local got
+  a.nc.runAsync("wl-copy", function(res)
+    got = res
+  end, 2000)
+  h:advance(1999)
+  T.eq(got, nil)
+  h:advance(1)
+  local expected = copyMap(RESULT)
+  expected.timedOut = true
+  expected.exitCode = 143
+  T.eq(got, expected)
+  T.eq(h.inflight, 0)
+end)
+
+T.test("runAsync: a hang with effects applies them before the result arrives", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h.runner = function()
+    return {
+      hang = true,
+      effects = function(fs)
+        fs.fs["/tmp/partial"] = "half"
+      end,
+    }
+  end
+  local seenAtCallback
+  a.nc.runAsync("x", function()
+    seenAtCallback = h.nc.fs["/tmp/partial"]
+  end, 1000)
+  h:advance(999)
+  T.eq(h.nc.fs["/tmp/partial"], nil)
+  h:advance(1)
+  T.eq(seenAtCallback, "half")
+end)
+
+T.test("runAsync: a hang without effects changes no file", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  h:putFile("/data/keep", "1")
+  local before = copyMap(h.nc.fs)
+  h.runner = function()
+    return { hang = true }
+  end
+  a.nc.runAsync("x", function() end, 500)
+  h:advance(500)
+  T.eq(h.nc.fs, before)
+end)
+
+-- Clock (R11) ---------------------------------------------------------------
+
+local TICKER = [[
+calls = {}
+noctalia.setUpdateInterval(1000)
+function update() table.insert(calls, noctalia.nowMs()) end
+]]
+
+T.test("clock: interval 1000 and advance(61000) call update 61 times, in order", function()
+  local h = mk({ a = TICKER })
+  local t0 = h.nc.time
+  local a = h:start("a")
+  h:advance(61000)
+  T.eq(#a.env.calls, 61)
+  T.eq(a.env.calls[1], t0 + 1000)
+  T.eq(a.env.calls[2], t0 + 2000)
+  T.eq(a.env.calls[61], t0 + 61000)
+  T.eq(h.nc.time, t0 + 61000)
+end)
+
+T.test("clock: advance(999) gives no update, then advance(1) gives one", function()
+  local h = mk({ a = TICKER })
+  local a = h:start("a")
+  h:advance(999)
+  T.eq(#a.env.calls, 0)
+  h:advance(1)
+  T.eq(#a.env.calls, 1)
+end)
+
+T.test("clock: without an interval no update is enqueued", function()
+  local h = mk({ a = "calls = 0 function update() calls += 1 end" })
+  local a = h:start("a")
+  h:advance(61000)
+  T.eq(a.env.calls, 0)
+end)
+
+T.test("clock: two ticks without a drain queue one update", function()
+  local h = mk({ a = TICKER })
+  local a = h:start("a")
+  h:tick("a")
+  h:tick("a")
+  T.eq(#a.mailbox, 1)
+  h:drain()
+  T.eq(#a.env.calls, 1)
+  h:tick("a")
+  h:drain()
+  T.eq(#a.env.calls, 2, "the next tick queues again once the update ran")
+end)
+
+T.test("clock: a process deadline inside a jump fires at its own moment, between the right updates", function()
+  local h = mk({ a = TICKER })
+  local t0 = h.nc.time
+  local a = h:start("a")
+  h.runner = function()
+    return { hang = true }
+  end
+  a.nc.runAsync("x", function()
+    table.insert(a.env.calls, "proc@" .. (h.nc.time - t0))
+  end, 2500)
+  h:advance(4000)
+  T.eq(a.env.calls, { t0 + 1000, t0 + 2000, "proc@2500", t0 + 3000, t0 + 4000 })
+end)
+
+T.test("clock: nowMs follows the clock and a reload restarts the interval", function()
+  local h = mk({ a = TICKER })
+  local a = h:start("a")
+  h:advance(2500)
+  T.eq(a.nc.nowMs(), h.nc.time)
+  h:reload("a")
+  T.eq(a.interval, 1000)
+  h:advance(1000)
+  T.eq(#a.env.calls, 1, "the new VM's own counter")
+end)
+
+-- UI and panel (step 2, R8) ----------------------------------------------
+
+local PANEL = [[
+opened = {}
+closed = 0
+function onOpen(ctx) table.insert(opened, ctx) end
+function onClose() closed += 1 end
+function onMenu(id, ctx) noctalia.log("menu " .. id .. " " .. tostring(ctx)) end
+]]
+
+T.test("ui: every prelude constructor returns the default shape", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  local ui = p.env.ui
+  local names = {
+    column = "column", row = "row", box = "box", label = "label", fillLabel = "fill_label", glyph = "glyph",
+    image = "image", colorPicker = "color_picker", pixelStream = "pixel_stream", separator = "separator",
+    spacer = "spacer", progress = "progress", ring = "ring", button = "button", graph = "graph", input = "input",
+    markdown = "markdown", select = "select", segmented = "segmented", slider = "slider", toggle = "toggle",
+    scroll = "scroll", dragSource = "drag_source", dropZone = "drop_zone",
+  }
+  local count = 0
+  for fn, tag in pairs(names) do
+    count += 1
+    T.eq(ui[fn](), { type = tag, props = {}, children = {} }, fn)
+  end
+  T.eq(count, 24)
+  T.eq(ui.label({ text = "x" }, { 1 }), { type = "label", props = { text = "x" }, children = { 1 } })
+end)
+
+T.test("ui: 300 children render 256 and report 44 dropped", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  local kids = {}
+  for i = 1, 300 do
+    kids[i] = p.env.ui.box({ key = "c" .. i })
+  end
+  p.env.panel.render(p.env.ui.column({ key = "root" }, kids))
+  T.eq(#p.ui.root.children, 256)
+  T.eq(p.ui.dropped, 44)
+  T.truthy(p:find("c256"))
+  T.eq(p:find("c257"), nil, "a key past the cap is not reachable")
+end)
+
+T.test("ui: a tree deeper than 32 levels is cut at depth 33", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  local node = p.env.ui.box({ key = "leaf" })
+  for _ = 1, 33 do
+    node = p.env.ui.column({}, { node })
+  end
+  -- the root is depth 0; the leaf sits at depth 33
+  p.env.panel.render(node)
+  local depth, cur = 0, p.ui.root
+  while #cur.children > 0 do
+    cur = cur.children[1]
+    depth += 1
+  end
+  T.eq(depth, 32)
+  T.eq(p.ui.cut, 1)
+  T.eq(p:find("leaf"), nil)
+end)
+
+T.test("ui: a callback prop may be a function or the name of a global", function()
+  local h = mk({ p = { src = "function viaName() hit = (hit or 0) + 1 end", kind = "panel" } })
+  local p = h:start("p")
+  local ui = p.env.ui
+  local fnHits = 0
+  p.env.panel.render(ui.column({}, {
+    ui.button({ key = "byFn", onClick = function() fnHits += 1 end }),
+    ui.button({ key = "byName", onClick = "viaName" }),
+  }))
+  p:click("byFn")
+  p:click("byName")
+  T.eq(fnHits, 0, "nothing runs before a drain")
+  h:drain()
+  T.eq(fnHits, 1)
+  T.eq(p.env.hit, 1)
+end)
+
+T.test("ui driver: click and right click call with no args, type with the value", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  local ui = p.env.ui
+  local calls = {}
+  local function record(tag)
+    return function(...)
+      table.insert(calls, { tag, select("#", ...), ... })
+    end
+  end
+  p.env.panel.render(ui.column({}, {
+    ui.row({ key = "r", onClick = record("click"), onRightClick = record("right") }),
+    ui.dragSource({ key = "src", dragType = "t", payload = "P", onClick = record("srcclick") }),
+    ui.input({ key = "in", onChange = record("change") }),
+  }))
+  p:click("r")
+  p:rightClick("r")
+  p:click("src")
+  p:type("in", "hello")
+  h:drain()
+  T.eq(calls, { { "click", 0 }, { "right", 0 }, { "srcclick", 0 }, { "change", 1, "hello" } })
+end)
+
+T.test("ui driver: drag checks the accepted type and calls onDrop(payload, value)", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  local ui = p.env.ui
+  local dropped
+  p.env.panel.render(ui.column({}, {
+    ui.dragSource({ key = "src", dragType = "pin", payload = "P1" }),
+    ui.dropZone({ key = "ok", accepts = { "pin" }, value = "before:P2", onDrop = function(...)
+      dropped = { ... }
+    end }),
+    ui.dropZone({ key = "no", accepts = { "other" }, value = "x", onDrop = function() end }),
+  }))
+  p:drag("src", "ok")
+  h:drain()
+  T.eq(dropped, { "P1", "before:P2" })
+  local ok, err = pcall(p.drag, p, "src", "no")
+  T.falsy(ok)
+  T.truthy(tostring(err):find("does not accept", 1, true), tostring(err))
+end)
+
+T.test("ui driver: a key that is not in the tree, or has no handler, raises", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  p.env.panel.render(p.env.ui.column({}, { p.env.ui.box({ key = "plain" }) }))
+  local ok, err = pcall(p.click, p, "nope")
+  T.falsy(ok)
+  T.truthy(tostring(err):find("no node with key", 1, true), tostring(err))
+  ok, err = pcall(p.click, p, "plain")
+  T.falsy(ok)
+  T.truthy(tostring(err):find("no onClick", 1, true), tostring(err))
+end)
+
+T.test("panel: onOpen with no context gets an empty string, a context is passed on", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p:open("notes")
+  h:drain()
+  T.eq(p.env.opened, { "", "notes" })
+end)
+
+T.test("panel: close only requests a close, onClose follows", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  h:drain()
+  p.env.panel.close()
+  T.eq(p.env.closed, 0)
+  T.truthy(p.isOpen)
+  h:drain()
+  T.eq(p.env.closed, 1)
+  T.falsy(p.isOpen)
+end)
+
+local function menuRequest(count)
+  local items = {}
+  for i = 1, count do
+    items[i] = { id = "i" .. i, label = "Item " .. i }
+  end
+  return { items = items, onActivate = "onMenu", context = "ctx" }
+end
+
+-- Opens the menu from inside a right click, as the host requires a pointer.
+local function openMenu(h, p, request)
+  local result
+  p.env.panel.render(p.env.ui.column({}, {
+    p.env.ui.button({ key = "b", onRightClick = function()
+      result = p.env.panel.openContextMenu(request)
+    end }),
+  }))
+  p:rightClick("b")
+  h:drain()
+  return result
+end
+
+T.test("panel: a menu item calls the onActivate global with (id, context)", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  T.eq(openMenu(h, p, menuRequest(2)), true)
+  p:menu("i2")
+  h:drain()
+  T.eq(p.logs, { "menu i2 ctx" })
+end)
+
+T.test("panel: a menu without a context calls onActivate with the id only", function()
+  local h = mk({ p = { src = "function onMenu(...) noctalia.log(select('#', ...)) end", kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  local request = menuRequest(1)
+  request.context = nil
+  openMenu(h, p, request)
+  p:menu("i1")
+  h:drain()
+  T.eq(p.logs, { "1" })
+end)
+
+T.test("panel: openContextMenu outside a pointer event returns false", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  T.eq(p.env.panel.openContextMenu(menuRequest(1)), false)
+end)
+
+T.test("panel: a menu item is ignored after the panel closed and reopened", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  openMenu(h, p, menuRequest(2))
+  p.env.panel.close()
+  h:drain()
+  p:open()
+  h:drain()
+  p:menu("i1")
+  h:drain()
+  T.eq(p.logs, {})
+end)
+
+T.test("panel: a menu item is ignored while the panel is closed", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  openMenu(h, p, menuRequest(1))
+  p.env.panel.close()
+  h:drain()
+  p:menu("i1")
+  h:drain()
+  T.eq(p.logs, {})
+end)
+
+T.test("panel: a menu with 64 items is fine, with 65 it raises", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  T.eq(openMenu(h, p, menuRequest(64)), true)
+  local ok, err = pcall(openMenu, h, p, menuRequest(65))
+  T.falsy(ok)
+  T.truthy(tostring(err):find("items must contain 1..64 entries", 1, true), tostring(err))
+  h:takeViolations()
+end)
+
+T.test("panel: a menu needs onActivate and a valid context type", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  local noHandler = menuRequest(1)
+  noHandler.onActivate = nil
+  expectViolation(h, function()
+    p.env.panel.openContextMenu(noHandler)
+  end, "onActivate must be a string")
+  local badContext = menuRequest(1)
+  badContext.context = {}
+  expectViolation(h, function()
+    p.env.panel.openContextMenu(badContext)
+  end, "context must be a string, number, boolean, or nil")
+end)
+
+T.test("panel: a reload while open re-sends onOpen with the opening context", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open("notes")
+  h:drain()
+  h:reload("p")
+  h:drain()
+  T.eq(p.env.opened, { "notes" }, "the new VM got the onOpen of the open panel")
+end)
+
+T.test("panel: a closed panel gets no onOpen after a reload", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  h:reload("p")
+  h:drain()
+  T.eq(p.env.opened, {})
+end)
+
+T.test("panel: the service kind has no panel global", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.env.panel, nil)
+  T.truthy(a.env.ui, "ui is given to every entry")
+end)
+
+-- notify (R6) --------------------------------------------------------------
+
+local function action(id)
+  return { id = id, label = "Label " .. id }
+end
+
+local NOTIFY_ENTRY = "function onAct(...) noctalia.log(select('#', ...) .. ':' .. table.concat({...}, ',')) end"
+
+T.test("notify: an action click calls the global with (actionId, context)", function()
+  local h = mk({ a = NOTIFY_ENTRY })
+  local a = h:start("a")
+  a.nc.notify("T", "B", { actions = { action("undo") }, onAction = "onAct", context = "pin-1" })
+  T.eq(h.notes[1].title, "T")
+  T.eq(h.notes[1].body, "B")
+  T.eq(h.notes[1].kind, "info")
+  h:action(h.notes[1], "undo")
+  T.eq(a.logs, {}, "nothing before a drain")
+  h:drain()
+  T.eq(a.logs, { "2:undo,pin-1" })
+end)
+
+T.test("notify: no context means the global gets the action id alone", function()
+  local h = mk({ a = NOTIFY_ENTRY })
+  local a = h:start("a")
+  a.nc.notifyError("T", "B", { actions = { action("undo") }, onAction = "onAct" })
+  T.eq(h.notes[1].kind, "error")
+  h:action(1, "undo")
+  h:drain()
+  T.eq(a.logs, { "1:undo" })
+end)
+
+T.test("notify: a plain notification (no options) is recorded and has no actions", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  a.nc.notify("T", "B")
+  T.eq(h.notes[1].options, nil)
+  local ok = pcall(h.action, h, h.notes[1], "undo")
+  T.falsy(ok, "no such action")
+end)
+
+T.test("notify: a click on an unknown action id raises", function()
+  local h = mk({ a = NOTIFY_ENTRY })
+  local a = h:start("a")
+  a.nc.notify("T", "B", { actions = { action("undo") }, onAction = "onAct" })
+  local ok, err = pcall(h.action, h, h.notes[1], "other")
+  T.falsy(ok)
+  T.truthy(tostring(err):find("no action", 1, true), tostring(err))
+end)
+
+T.test("notify: option tables the host rejects raise", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  local seven = {}
+  for i = 1, 7 do
+    seven[i] = action("a" .. i)
+  end
+  local six = {}
+  for i = 1, 6 do
+    six[i] = action("a" .. i)
+  end
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = seven, onAction = "onAct" })
+  end, "options.actions must be an array of 1..6 actions")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = {}, onAction = "onAct" })
+  end, "options.actions must be an array of 1..6 actions")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { action("inline-reply") }, onAction = "onAct" })
+  end, "is reserved")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { action("x"), action("x") }, onAction = "onAct" })
+  end, "duplicate action id")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { action("x") } })
+  end, "options.onAction")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { { id = "x", label = "" } }, onAction = "onAct" })
+  end, "label")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { { id = string.rep("x", 129), label = "L" } }, onAction = "onAct" })
+  end, "actions[1].id")
+  expectViolation(h, function()
+    a.nc.notifyError("T", "B", { actions = { action("x") }, onAction = string.rep("g", 129) })
+  end, "options.onAction")
+  expectViolation(h, function()
+    a.nc.notify("T", "B", { actions = { action("x") }, onAction = "onAct", context = {} })
+  end, "options.context must be a string, number, boolean, or nil")
+  T.eq(#h.notes, 0, "a rejected notification is never shown")
+  a.nc.notify("T", "B", { actions = six, onAction = "onAct", context = 5 })
+  a.nc.notify("T", "B", { actions = six, onAction = "onAct", context = false })
+  T.eq(#h.notes, 2)
+end)
+
+-- copyToClipboard (R7) ------------------------------------------------------
+
+T.test("copyToClipboard: empty text or an empty mime is false, a valid copy is recorded", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.nc.copyToClipboard("", "text/plain"), false)
+  T.eq(a.nc.copyToClipboard("x", ""), false)
+  T.eq(#h.copies, 0)
+  T.eq(a.nc.copyToClipboard("hello", "text/plain"), true)
+  T.eq(h.copies, { { text = "hello", mime = "text/plain" } })
+  h.clipboardOk = false
+  T.eq(a.nc.copyToClipboard("again", "text/plain"), false)
+  T.eq(#h.copies, 1, "a refused copy is not recorded")
+end)
+
+-- require (R9) ------------------------------------------------------------
+
+T.test("require: a relative path with .luau loads the lib, anything else raises", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(type(a.env.require("./lib/pins.luau").isValidId), "function")
+  expectViolation(h, function()
+    a.env.require("./lib/pins")
+  end, "require path must be relative and end in .luau")
+  expectViolation(h, function()
+    a.env.require("lib/pins.luau")
+  end, "require path must be relative and end in .luau")
+  expectViolation(h, function()
+    a.env.require("./lib/nothing.luau")
+  end, "nothing")
+end)
+
+-- Files (R10) ---------------------------------------------------------------
+
+T.test("files: each call returns the value, and the error pair when it fails", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.mkdirAll("/d/sub"), true)
+  T.eq(nc.fileExists("/d"), true, "every ancestor exists")
+  T.eq(nc.writeFile("/d/sub/f", "abc"), true)
+  T.eq(nc.readFile("/d/sub/f"), "abc")
+  T.eq(nc.fileInfo("/d/sub/f").size, 3)
+  T.eq(nc.fileExists("/d/sub/f"), true)
+  T.eq(nc.listDir("/d/sub"), { "f" })
+  T.eq(nc.renameFile("/d/sub/f", "/d/sub/g"), true)
+  T.eq(nc.fileExists("/d/sub/f"), false)
+  T.eq(nc.removeFile("/d/sub/g"), true)
+  local v, err = nc.readFile("/d/sub/g")
+  T.eq(v, nil)
+  T.truthy(err)
+  local ok
+  ok, err = nc.removeFile("/d/sub/g")
+  T.eq(ok, false)
+  T.truthy(err)
+  v, err = nc.fileInfo("/d/sub/g")
+  T.eq(v, nil)
+  T.truthy(err)
+  v, err = nc.listDir("/nope")
+  T.eq(v, nil)
+  T.truthy(err)
+end)
+
+T.test("files: injected failures give (false|nil, err)", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  nc.mkdirAll("/d")
+  nc.writeFile("/d/f", "x")
+  h.nc.failOn("write", "/d/w")
+  h.nc.failOn("rename", "/d/f")
+  h.nc.failOn("remove", "/d/f")
+  h.nc.failOn("mkdir", "/bad")
+  local ok, err = nc.writeFile("/d/w", "y")
+  T.eq(ok, false)
+  T.truthy(err)
+  ok, err = nc.renameFile("/d/f", "/d/g")
+  T.eq(ok, false)
+  T.truthy(err)
+  ok, err = nc.removeFile("/d/f")
+  T.eq(ok, false)
+  T.truthy(err)
+  ok, err = nc.mkdirAll("/bad")
+  T.eq(ok, false)
+  T.truthy(err)
+  T.eq(nc.fileExists("/bad"), false)
+end)
+
+T.test("files: writeFile does not create directories", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  local ok, err = nc.writeFile("/missing/f", "x")
+  T.eq(ok, false)
+  T.truthy(err)
+  T.eq(h.nc.fs["/missing/f"], nil)
+end)
+
+T.test("files: fileOps records every mutating call, successes and failures, in order", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  nc.mkdirAll("/d")
+  nc.writeFile("/d/t", "x")
+  nc.renameFile("/d/t", "/d/f")
+  nc.writeFile("/nodir/x", "x")
+  nc.removeFile("/d/zzz")
+  nc.readFile("/d/f")
+  nc.fileExists("/d/f")
+  T.eq(h.fileOps, {
+    { op = "mkdir", path = "/d", ok = true },
+    { op = "write", path = "/d/t", ok = true },
+    { op = "rename", path = "/d/t", to = "/d/f", ok = true },
+    { op = "write", path = "/nodir/x", ok = false },
+    { op = "remove", path = "/d/zzz", ok = false },
+  })
+  h:resetOps()
+  T.eq(h.fileOps, {})
+end)
+
+T.test("files: readFileAsync delivers only on a drain, with (contents, nil) or (nil, err)", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  h:putFile("/d/f", "bytes")
+  local got = {}
+  T.truthy(nc.readFileAsync("/d/f", function(c, e)
+    table.insert(got, { c, e })
+  end))
+  T.truthy(nc.readFileAsync("/d/none", function(c, e)
+    table.insert(got, { c, e and "err" })
+  end))
+  T.eq(got, {})
+  h:drain()
+  T.eq(got, { { "bytes" }, { nil, "err" } })
+end)
+
+T.test("files: pluginDataDir returns a directory that exists", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  local dir = nc.pluginDataDir()
+  T.eq(type(dir), "string")
+  T.eq(nc.fileExists(dir), true)
+  T.eq(nc.writeFile(dir .. "/f", "x"), true)
+end)
+
+-- Other bindings (R11) ------------------------------------------------------
+
+T.test("getConfig: a declared key gives the manifest default or the set value, an undeclared one nil plus a warning", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.getConfig("max_image_mb"), 10)
+  h:setConfig("max_image_mb", 3)
+  T.eq(nc.getConfig("max_image_mb"), 3)
+  T.eq(h.warnings, {})
+  T.eq(nc.getConfig("nope"), nil)
+  T.eq(#h.warnings, 1)
+  T.truthy(h.warnings[1]:find("nope", 1, true))
+end)
+
+T.test("log: lines are kept per runtime", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  a.nc.log("one")
+  b.nc.log("two")
+  a.nc.log("three")
+  T.eq(a.logs, { "one", "three" })
+  T.eq(b.logs, { "two" })
+end)
+
+T.test("tr: returns the key and records the substitution table", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.nc.tr("panel.no_match", { query = "q" }), "panel.no_match")
+  T.eq(a.nc.tr("panel.copy"), "panel.copy")
+  T.eq(a.trCalls, { { key = "panel.no_match", subst = { query = "q" } }, { key = "panel.copy" } })
+end)
+
+T.test("the small bindings: commandExists, clipboardText, nowMs, json", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.commandExists("wl-paste"), true)
+  T.eq(nc.commandExists("nothing-here"), false)
+  h.nc.commands["wl-copy"] = true
+  T.eq(nc.commandExists("wl-copy"), true)
+  T.eq(nc.clipboardText(), nil)
+  h.nc.clipboard = "clip"
+  T.eq(nc.clipboardText(), "clip")
+  T.eq(nc.nowMs(), h.nc.time)
+  T.eq(nc.json.decode(nc.json.encode({ a = { 1, 2 }, b = "x" })), { a = { 1, 2 }, b = "x" })
+  local v, err = nc.json.decode("{")
+  T.eq(v, nil)
+  T.truthy(err)
+end)
+
+T.test("an unknown member raises, except clipboardHistory which reads as nil", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.clipboardHistory, nil)
+  expectViolation(h, function()
+    return nc.notAHostMember
+  end, "unfaked host call noctalia.notAHostMember")
+end)
+
+T.test("a violation swallowed inside an entry is raised by the next drain", function()
+  local h = mk({ a = [[
+    function boom() pcall(noctalia.runAsync, 5, function() end) end
+  ]] })
+  local a = h:start("a")
+  a:call("boom")
+  local ok, err = pcall(h.drain, h)
+  T.falsy(ok)
+  T.truthy(tostring(err):find("expected a shell command string or argv table", 1, true), tostring(err))
+  T.eq(#h:takeViolations(), 0, "the drain consumed them")
+end)
+
+T.test("an error escaping a callback is re-raised to the spec", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  a.nc.state.watch("k", function()
+    error("callback broke")
+  end)
+  a.nc.state.set("k", { n = 1 })
+  local ok, err = pcall(h.drain, h)
+  T.falsy(ok)
+  T.truthy(tostring(err):find("callback broke", 1, true), tostring(err))
+end)
+
+T.test("drain raises on a ping-pong loop instead of hanging", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  a.nc.state.watch("k", function()
+    a.nc.state.set("k", { again = true })
+  end)
+  a.nc.state.set("k", { n = 1 })
+  local ok, err = pcall(h.drain, h)
+  T.falsy(ok)
+  T.truthy(tostring(err):find("did not settle", 1, true), tostring(err))
+end)
+
+T.test("drain is round-robin and FIFO per runtime", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  local order = {}
+  for _, rt in ipairs({ a, b }) do
+    rt.nc.state.watch("k", function(v)
+      table.insert(order, rt.name .. v.n)
+    end)
+  end
+  a.nc.state.set("k", { n = 1 })
+  a.nc.state.set("k", { n = 2 })
+  h:drain()
+  T.eq(order, { "a1", "b1", "a2", "b2" })
+end)
+
+T.finish()
