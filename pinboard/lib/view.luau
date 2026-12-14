@@ -104,14 +104,19 @@ end
 -- root adds no padding of its own.
 M.PANEL_WIDTH = 760
 M.HOST_PANEL_PADDING = 14
+M.HISTORY_WIDTH = 300
+M.PANE_GAP = 12
 
 -- The panel's root tree. historyNode is whatever the history hook returned
 -- (nil or false: no column); tabsNode is the tabs pane content. `ui` is the
 -- host's constructor table, injected so this stays pure.
 function M.paneRoot(ui, historyNode, tabsNode)
   local children = {}
+  if M.hasHistory(historyNode) then
+    table.insert(children, ui.column({ width = M.HISTORY_WIDTH }, { historyNode }))
+  end
   table.insert(children, ui.column({ flexGrow = 1 }, { tabsNode }))
-  return ui.row({ flexGrow = 1 }, children)
+  return ui.row({ flexGrow = 1, gap = M.PANE_GAP }, children)
 end
 
 return M

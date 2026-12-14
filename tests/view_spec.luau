@@ -160,4 +160,19 @@ T.test("paneRoot without a history column is one flexible tabs pane", function()
   T.eq(pane.children, { TABS })
 end)
 
+
+T.test("paneRoot with a history node puts a fixed 300 slot before the tabs pane", function()
+  local root = view.paneRoot(fakeUi(), HISTORY, TABS)
+  T.eq(root.type, "row")
+  T.eq(root.props, { flexGrow = 1, gap = 12 })
+  T.eq(#root.children, 2)
+  local slot, pane = root.children[1], root.children[2]
+  T.eq(slot.type, "column")
+  T.eq(slot.props, { width = 300 })
+  T.eq(slot.props.flexGrow, nil)
+  T.eq(slot.children, { HISTORY })
+  T.eq(pane.props, { flexGrow = 1 })
+  T.eq(pane.children, { TABS })
+end)
+
 T.finish()
