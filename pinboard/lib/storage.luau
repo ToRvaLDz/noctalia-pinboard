@@ -266,7 +266,7 @@ end
 function M:unreadable(cb, why)
   self.deps.log("pins.json unreadable: " .. tostring(why))
   self.blocked = true
-  self:fail("notify.store_corrupt")
+  self:fail("notify.store_unreadable")
   cb()
 end
 

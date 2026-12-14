@@ -10,7 +10,8 @@
     "capture_failed": "Could not read the clipboard",
     "save_failed": "Could not save the pinboard",
     "delete_failed": "Could not delete the pin",
-    "store_corrupt": "The pinboard store was damaged; a copy of the original was kept"
+    "store_corrupt": "The pinboard store was damaged; a copy of the original was kept",
+    "store_unreadable": "The pinboard could not be read; saving is disabled until it is fixed and Noctalia is restarted"
   },
   "settings": {
     "max_image_mb": {

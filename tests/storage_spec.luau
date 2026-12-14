@@ -169,10 +169,17 @@ T.test("an unreadable pins.json blocks the store and is never overwritten", func
   put(nc, "images/orphan.png")
   nc.failOn("read", "pins.json")
   T.truthy(runLoad(st, nc))
-  T.eq(nc.notes[1].key, "notify.store_corrupt")
+  T.eq(nc.notes[1].key, "notify.store_unreadable")
   T.truthy(nc.fs[D .. "/images/orphan.png"])
   T.falsy(st:commit({ text(B, "b") }))
   T.eq(nc.fs[D .. "/pins.json"], before)
+end)
+
+T.test("a data dir that cannot be created reports the unreadable notice", function()
+  local nc, st = setup()
+  nc.failOn("mkdir", "/images")
+  runLoad(st, nc)
+  T.eq(nc.notes[1].key, "notify.store_unreadable")
 end)
 
 T.test("a failing images listing skips reconcile and orphan removal", function()
