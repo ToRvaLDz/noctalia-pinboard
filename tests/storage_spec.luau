@@ -188,4 +188,80 @@ T.test("a save failure after reconcile keeps memory reduced and marks it dirty",
   T.falsy(st.dirty)
 end)
 
+local BACKUP = D .. "/pins.json.corrupt-1765700000000"
+
+-- pins.json holding one valid text pin and one image record whose file escapes.
+local function partlyInvalid(nc)
+  local bad = image(B, "png")
+  bad.file = "../../x.png"
+  return nc.json.encode({ version = 1, pins = { text(A, "ok"), bad } })
+end
+
+T.test("a fully corrupt store is copied, kept in place and loaded empty", function()
+  local nc, st = setup("{")
+  put(nc, "images/orphan.png")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.fs[BACKUP], "{")
+  T.eq(nc.fs[D .. "/pins.json"], "{")
+  T.eq({ st.list, st.skipOrphans, st.dirty }, { {}, true, false })
+  T.eq(nc.notes[1].key, "notify.store_corrupt")
+  T.truthy(nc.fs[D .. "/images/orphan.png"])
+  T.truthy(st:commit({ text(A, "x") }))
+  T.eq(ids(stored(nc)), { A })
+end)
+
+T.test("a wrong version is treated as fully corrupt", function()
+  local raw = '{"version":2,"pins":[]}'
+  local nc, st = setup(raw)
+  T.truthy(runLoad(st, nc))
+  T.eq({ nc.fs[BACKUP], nc.fs[D .. "/pins.json"], #st.list }, { raw, raw, 0 })
+end)
+
+T.test("a partly invalid store keeps a backup, saves the valid part and skips orphans", function()
+  local nc, st = setup()
+  local raw = partlyInvalid(nc)
+  put(nc, "pins.json", raw)
+  put(nc, "images/" .. B .. ".png", "rejected record image")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.fs[BACKUP], raw)
+  T.eq(ids(stored(nc)), { A })
+  T.eq({ ids(st.list), st.skipOrphans, st.dirty }, { { A }, true, false })
+  T.truthy(nc.fs[D .. "/images/" .. B .. ".png"])
+end)
+
+T.test("a partly invalid store whose save fails leaves pins.json byte-identical", function()
+  local nc, st = setup()
+  local raw = partlyInvalid(nc)
+  put(nc, "pins.json", raw)
+  nc.failOn("write", "pins.json.tmp")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.fs[D .. "/pins.json"], raw)
+  T.eq({ ids(st.list), st.dirty, st.skipOrphans }, { { A }, true, true })
+  -- a restart finds the original again and repeats the same policy
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  T.truthy(runLoad(again, nc))
+  T.eq(ids(again.list), { A })
+end)
+
+T.test("a failing backup copy holds back saves until it can be written", function()
+  local nc, st = setup()
+  local raw = partlyInvalid(nc)
+  put(nc, "pins.json", raw)
+  nc.failOn("write", "corrupt")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.fs[D .. "/pins.json"], raw)
+  T.eq({ ids(st.list), st.dirty, st.skipOrphans, st.pendingBackup ~= nil }, { { A }, true, true, true })
+  -- the backup still fails: nothing is saved and memory stays as it was
+  T.falsy(st:commit({ text(C, "c") }))
+  T.eq(ids(st.list), { A })
+  T.eq(nc.fs[D .. "/pins.json"], raw)
+  T.eq(nc.notes[#nc.notes].key, "notify.save_failed")
+  -- once the backup can be written it goes first, then the save
+  nc.clearFailures()
+  T.truthy(st:commit({ text(C, "c") }))
+  T.eq(nc.fs[BACKUP], raw)
+  T.eq(ids(stored(nc)), { C })
+  T.eq({ st.pendingBackup, st.dirty }, { nil, false })
+end)
+
 T.finish()
