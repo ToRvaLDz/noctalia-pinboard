@@ -1043,19 +1043,27 @@ function M:_bindings(rt, hostId)
   end
 
   -- R11 other bindings.
-  -- A widget instance has its own values (rt.config) over the plugin's
-  -- (h.config); an entry-level setting exists for that entry kind only.
+  -- An entry-level setting (a widget's show_count) takes its override from the
+  -- instance (rt.config) only, a plugin-level one from the plugin (h.config)
+  -- only: seedEntrySettings reads the entry's declared fields and
+  -- mergePluginSettings the plugin's, skipping keys the entry declared
+  -- (plugin_manifest.cpp:944-958, 1109-1120). An override of the other scope is
+  -- ignored.
   nc.getConfig = function(key) -- plugin_bindings.cpp:903-925
-    local default = h.settings[key]
-    if default == nil and rt.entry.kind == "widget" then
-      default = h.widgetSettings[key]
+    local entryDefault = nil
+    if rt.entry.kind == "widget" then
+      entryDefault = h.widgetSettings[key]
     end
+    if entryDefault ~= nil then
+      if rt.config[key] ~= nil then
+        return rt.config[key]
+      end
+      return entryDefault
+    end
+    local default = h.settings[key]
     if default == nil then
       table.insert(h.warnings, "plugin read undeclared setting '" .. tostring(key) .. "'")
       return nil
-    end
-    if rt.config[key] ~= nil then
-      return rt.config[key]
     end
     if h.config[key] ~= nil then
       return h.config[key]
@@ -1064,7 +1072,10 @@ function M:_bindings(rt, hostId)
   end
   -- luau_host.cpp:778-786: a panel id, applied after the callback. Stricter
   -- than the host on purpose: an id that is not a started panel of this plugin
-  -- raises here (the host drops it silently, script_api_context.h:291-295).
+  -- raises here. The host only logs a warning and opens nothing
+  -- (application_services.cpp:743 hands the id to PanelManager::togglePanel,
+  -- panel_manager.cpp:1851-1866, whose openPanel finds no such panel and
+  -- returns at 673-677).
   nc.togglePanel = function(panelId)
     if type(panelId) ~= "string" then
       violation(h, "bad argument #1 to 'togglePanel' (string expected)")
@@ -1267,7 +1278,7 @@ function M:_widgetBindings(rt)
   })
 end
 
--- shortcut.* (plugin_bindings.cpp:316-345): one icon sets both states.
+-- shortcut.* (plugin_bindings.cpp:274-321): one icon sets both states.
 function M:_shortcutBindings(rt)
   local h = self
   return setmetatable({

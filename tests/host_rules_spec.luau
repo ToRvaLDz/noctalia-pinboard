@@ -1269,6 +1269,21 @@ T.test("settings: show_count is a widget setting, off by default, and an undecla
   T.eq(#h.warnings, 2)
 end)
 
+-- plugin_manifest.cpp:944-958, 1109-1120: an instance's override reaches only
+-- the entry's own settings, a plugin override only the plugin-level ones.
+T.test("settings: an instance override reaches only entry settings, a plugin override only plugin ones", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local w = h:start("w", { config = { show_count = true, max_image_mb = 99 } })
+  T.eq(w.nc.getConfig("show_count"), true)
+  T.eq(w.nc.getConfig("max_image_mb"), 10, "an instance value of a plugin setting is ignored")
+  h:setConfig("show_count", true)
+  h:setConfig("max_image_mb", 4)
+  local other = h:start("w", { as = "other" })
+  T.eq(other.nc.getConfig("show_count"), false, "a plugin value of a widget setting is ignored")
+  T.eq(other.nc.getConfig("max_image_mb"), 4)
+  T.eq(h.warnings, {})
+end)
+
 T.test("settings: two instances of one entry keep their own values and share the plugin's", function()
   local h = mk({ w = { src = "", kind = "widget" } })
   local one = h:start("w", { as = "one", config = { show_count = true } })
