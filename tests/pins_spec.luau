@@ -58,6 +58,35 @@ T.test("isValidId accepts only <hex ms>-<8 lowercase hex>", function()
   end
 end)
 
+T.test("isValidEntryId accepts 1 to 128 characters of [A-Za-z0-9_-]", function()
+  for _, good in ipairs({ "a", "A", "0", "_", "-", "1765700000000-12345678", "Mixed_Case-9", string.rep("x", 128) }) do
+    T.truthy(pins.isValidEntryId(good), good)
+  end
+end)
+
+T.test("isValidEntryId rejects empty, over-long, off-alphabet and non-string ids", function()
+  local bad = {
+    "",
+    string.rep("x", 129),
+    "a b",
+    "a/b",
+    "../x",
+    "a.b",
+    "a\n",
+    "\nabc",
+    "a\0b",
+    "é",
+    "a:b",
+    5,
+    true,
+    {},
+  }
+  for _, id in ipairs(bad) do
+    T.falsy(pins.isValidEntryId(id), tostring(id))
+  end
+  T.falsy(pins.isValidEntryId(nil))
+end)
+
 T.test("newId formats ms and random and skips taken ids", function()
   T.eq(pins.newId(1765700000000, function() return 255 end, {}), "19b1bebd900-000000ff")
   local seq = { 1, 1, 2 }

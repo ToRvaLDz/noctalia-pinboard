@@ -24,6 +24,18 @@ function M.isValidId(id)
   return id:find("^%x+%-%x%x%x%x%x%x%x%x$") ~= nil
 end
 
+local MAX_ENTRY_ID_LEN = 128
+
+-- A native clipboard history id (Noctalia's storage id): 1 to 128 characters
+-- of [A-Za-z0-9_-]. It names an entry in Noctalia's history and is never valid
+-- for a path: only isValidId guards those.
+function M.isValidEntryId(id)
+  if type(id) ~= "string" or #id < 1 or #id > MAX_ENTRY_ID_LEN then
+    return false
+  end
+  return id:find("^[A-Za-z0-9_%-]+$") ~= nil
+end
+
 -- taken: set of ids that must not be reused (see takenSet).
 function M.newId(nowMs, rand, taken)
   for _ = 1, 64 do
