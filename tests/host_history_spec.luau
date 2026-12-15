@@ -120,7 +120,7 @@ for _, route in ipairs(ROUTE_NAMES) do
     T.eq(texts(stored(h, svc)), { "b" })
   end)
 
-  T.test(route .. ": unavailable and read failures leave pins.json as it was", function()
+  T.test(route .. ": unavailable leaves pins.json as it was", function()
     local h, svc = boot({ FakeHost.textPin(A, "a") })
     local before = h:file(pinsPath(h))
     send(h, svc, "pin-history", "e1")
