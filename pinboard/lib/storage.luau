@@ -368,9 +368,19 @@ function M:putBack(pin)
 end
 
 -- Forgets a deleted pin whose content is pinned again; removal is best effort.
+-- Its file is in trash/, or in its folder when an Undo and its rollback failed:
+-- left there, a later start would adopt the text a second time. The file has the
+-- id in its name, so it is never the one of a pin with another id.
 function M:discard(pin)
-  self.order = (self.deps.pins.remove(self.order, pin.id))
-  self:removeLogged(self.deps.pins.payload(pin).staged)
+  local pins = self.deps.pins
+  local file = pins.payload(pin)
+  self.order = (pins.remove(self.order, pin.id))
+  if self.deps.nc.fileExists(self:path(file.staged)) then
+    self:removeLogged(file.staged)
+  end
+  if pins.indexOf(self.list, pin.id) == nil and self.deps.nc.fileExists(self:path(file.rel)) then
+    self:removeLogged(file.rel)
+  end
   self.trashed[pin.id] = nil
   self.trashIds[pin.id] = nil
 end

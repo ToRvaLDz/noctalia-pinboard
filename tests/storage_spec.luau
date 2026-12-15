@@ -745,6 +745,32 @@ T.test("restorePin discards a deleted image whose sha was pinned again", functio
   T.eq({ st.trashIds, st.trashed }, { {}, {} })
 end)
 
+T.test("a duplicate found after an Undo and its rollback failed leaves no file to adopt", function()
+  for _, pin in ipairs({ text(B, "b"), image(B, "png") }) do
+    local rel = pins.payload(pin).rel
+    local nc, st = setup({ text(A, "a"), pin })
+    put(nc, rel, "b")
+    runLoad(st, nc)
+    st:deletePin(B)
+    nc.failOn("write", "pins.json.tmp")
+    nc.failOn("rename", "trash/", 1) -- the file goes back, the rollback does not
+    T.eq(restore(st, B), "failed")
+    T.eq(nc.fs[D .. "/" .. rel], "b")
+    nc.clearFailures()
+    local again = table.clone(pin)
+    again.id = C
+    if pin.kind == "image" then
+      again.file = "images/" .. C .. ".png"
+    end
+    put(nc, pins.payload(again).rel, "b")
+    T.truthy(st:commit(pins.prepend(st.list, again)))
+    T.eq(restore(st, B), "duplicate")
+    T.eq({ nc.fs[D .. "/" .. rel], nc.fs[D .. "/" .. pins.payload(again).rel], trashNames(nc) }, { nil, "b", {} })
+    runLoad(st, nc)
+    T.eq(ids(st.list), { C, A })
+  end
+end)
+
 T.test("restorePin still discards when the staged files cannot be removed", function()
   local nc, st = setup({ text(A, "a") })
   runLoad(st, nc)
