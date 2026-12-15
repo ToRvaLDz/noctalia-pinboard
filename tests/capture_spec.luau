@@ -469,6 +469,52 @@ T.test("a late callback after expire does nothing", function()
   end
 end)
 
+-- The limit of 150 ------------------------------------------------------------
+
+-- A store with `count` text pins already in it.
+local function filled(count)
+  local d, nc, st = host({ offer = "text/plain\n" })
+  local list = {}
+  for i = 1, count do
+    local id = string.format("1a-%08x", i)
+    list[i] = pins.textRecord(id, 1, "text " .. i, "text " .. i)
+    nc.fs[D .. "/texts/" .. id .. ".txt"] = "text " .. i
+  end
+  T.truthy(st:commit(list))
+  return d, nc, st
+end
+
+T.test("limit: the 150th Fissato is stored, a 151st text is refused with a message", function()
+  local d, nc, st = filled(149)
+  nc.payload = "new 150"
+  pin(d)
+  T.eq({ #st.list, d.published, nc.notes }, { 150, 1, {} })
+  nc.payload = "new 151"
+  T.truthy(pin(d))
+  T.eq({ #st.list, d.published, #nc.names(D .. "/texts"), incoming(nc) }, { 150, 1, 150, {} })
+  T.eq(nc.notes, { { key = "notify.pins_limit", subst = { limit = 150 }, err = true } })
+end)
+
+T.test("limit: an image over it is refused, and leaves no file", function()
+  local d, nc, st = filled(150)
+  nc.offer, nc.payload = "image/png\n", "PNGDATA"
+  pin(d)
+  T.eq({ #st.list, d.published, nc.names(D .. "/images"), keys(nc) }, { 150, 0, {}, { "notify.pins_limit" } })
+end)
+
+T.test("limit: a text or an image that is already pinned still moves to the top", function()
+  local d, nc, st = filled(149)
+  nc.offer, nc.payload = "image/png\n", "PNGDATA"
+  pin(d)
+  local image = st.list[1].id
+  nc.offer, nc.payload = "text/plain\n", "text 149"
+  pin(d)
+  T.eq({ fileText(nc, st.list[1]), #st.list }, { "text 149", 150 })
+  nc.offer, nc.payload = "image/png\n", "PNGDATA"
+  pin(d)
+  T.eq({ st.list[1].id, #st.list, nc.notes }, { image, 150, {} })
+end)
+
 T.test("a deleted id in trashIds is never reused for a new pin", function()
   local d, nc, st = host({ offer = "text/plain\n", payload = "x" })
   st.trashIds[ID1] = true

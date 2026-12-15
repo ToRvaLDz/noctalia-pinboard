@@ -12,6 +12,11 @@ local M = {}
 
 M.VERSION = 2
 M.LEGACY_VERSION = 1
+-- A new pin is refused at this count: the index, the snapshot and the panel's
+-- rows grow with it, and one callback has 25 ms of CPU (150 pins take up to 16
+-- ms to open the panel on a debug host). A duplicate, an Undo and a text adopted
+-- at a load are never refused, so the list can pass it by a few.
+M.MAX_PINS = 150
 M.IMAGES_DIR = "images"
 M.TEXTS_DIR = "texts"
 M.TRASH_DIR = "trash"

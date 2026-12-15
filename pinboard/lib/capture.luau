@@ -75,6 +75,17 @@ local function commitAndPublish(job, newList, renamed)
   endSaved(job, saved)
 end
 
+-- True, with the job ended, when a new pin would pass the limit. Asked after the
+-- dedup: a duplicate only moves.
+local function overLimit(job)
+  local limit = job.d.pins.MAX_PINS
+  if #job.d.st.list < limit then
+    return false
+  end
+  finish(job, "notify.pins_limit", { limit = limit }, true)
+  return true
+end
+
 local function newId(job)
   local d = job.d
   job.id = d.pins.newId(d.nc.nowMs(), d.rand, d.pins.takenSet(d.st.list, d.st.trashIds))
@@ -87,6 +98,9 @@ local function storeText(job, text, index, preview)
   local d = job.d
   if index ~= nil then
     return commitAndPublish(job, d.pins.moveToTop(d.st.list, index))
+  end
+  if overLimit(job) then
+    return
   end
   local id = job.id or newId(job)
   if id == nil then
@@ -156,6 +170,9 @@ local function storeImage(job, path, ext, size, sha)
   local index = d.pins.findSha(d.st.list, sha)
   if index ~= nil then
     return commitAndPublish(job, d.pins.moveToTop(d.st.list, index))
+  end
+  if overLimit(job) then
+    return
   end
   local rel = d.pins.imageFile(job.id, ext)
   if not d.nc.renameFile(path, d.st:path(rel)) then

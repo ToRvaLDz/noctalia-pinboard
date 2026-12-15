@@ -349,6 +349,28 @@ T.test("ipc: pin captures the clipboard", function()
   T.eq({ h:snapshot().pins[1].preview, h:storedTexts() }, { "from ipc", { "from ipc" } })
 end)
 
+T.test("limit: an Undo and an adopted text are never refused, a new pin says the limit", function()
+  local list = {}
+  for i = 1, 150 do
+    list[i] = text(string.format("1a-%08x", i))
+  end
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins(list)
+  h:putFile(h.dataDir .. "/texts/2b-00000001.txt", "left by a crash")
+  local svc = h:start("service")
+  h:drain()
+  T.eq({ h:snapshot().count, h:storedIds()[1] }, { 151, "2b-00000001" })
+  svc:ipc("delete", list[7].id)
+  h:drain()
+  h:action(h.notes[1], "undo")
+  h:drain()
+  T.eq({ h:snapshot().count, h:storedIds()[8] }, { 151, list[7].id })
+  h.runner = clipboardRunner("one more")
+  svc:ipc("pin")
+  h:drain()
+  T.eq({ h:snapshot().count, h.notes[2].kind, h.notes[2].body }, { 151, "error", "notify.pins_limit" })
+end)
+
 T.test("ipc: an unknown event is rejected and logged", function()
   local h, svc = boot({})
   svc:ipc("nope", "x")

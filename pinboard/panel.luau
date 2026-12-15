@@ -255,6 +255,11 @@ local function isReady()
   return type(snapshot) == "table" and snapshot.ready == true
 end
 
+-- The Servizio could not read the Fissati: it lists none and saves none.
+local function isBlocked()
+  return isReady() and snapshot.blocked == true
+end
+
 local function requestSearch(text)
   searchSeq = view.nextSeq(noctalia.state.get(SEARCH_KEY), "panel", searchSeq)
   noctalia.state.set(SEARCH_KEY, { query = text, seq = searchSeq, src = "panel" })
@@ -549,10 +554,19 @@ local function pinList(list, draggable)
   return ui.scroll({ key = "list", flexGrow = 1 }, view.capChildren(ui, children, "grp"))
 end
 
--- The area under the search field: loading, empty, no match or the list.
+-- The area under the search field: loading, unreadable, empty, no match or the list.
 local function pinsBody()
   if not isReady() then
     return stateBlock("loader-2", 28, "primary", tr("panel.loading"), nil)
+  end
+  if isBlocked() then
+    return stateBlock(
+      "alert-triangle",
+      40,
+      "on_surface_variant/0.6",
+      tr("panel.pins_blocked_title"),
+      tr("notify.store_unreadable")
+    )
   end
   if #(snapshot.pins or {}) == 0 then
     return stateBlock("pin", 40, "on_surface_variant/0.6", tr("panel.empty_title"), tr("panel.empty_hint"))
@@ -573,7 +587,8 @@ end
 -- hasHistory tells a tab whether the history column takes part of the width.
 local function pinsTab(hasHistory)
   local ready = isReady()
-  local body = { pinButton(ready), searchField(ready) }
+  local usable = ready and not isBlocked()
+  local body = { pinButton(usable), searchField(usable) }
   if ready and snapshot.imagesSupported == false then
     table.insert(body, banner())
   end
