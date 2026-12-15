@@ -77,6 +77,7 @@ local clip = require("./lib/clipboard.luau")
 local view = require("./lib/view.luau")
 local Queue = require("./lib/queue.luau")
 local Storage = require("./lib/storage.luau")
+local storageLoad = require("./lib/storage_load.luau")
 local capture = require("./lib/capture.luau")
 local Search = require("./lib/search.luau")
 local notes = require("./lib/notes.luau")
@@ -224,6 +225,7 @@ local function startStore()
   store = Storage.new({
     nc = noctalia,
     pins = pins,
+    loader = storageLoad,
     clip = clip,
     summary = view.summaryPreview,
     dir = dir,

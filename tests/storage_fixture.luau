@@ -7,6 +7,7 @@ local clip = require("../pinboard/lib/clipboard")
 local view = require("../pinboard/lib/view")
 local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
+local storageLoad = require("../pinboard/lib/storage_load")
 
 local M = {}
 
@@ -83,6 +84,7 @@ function M.process(nc)
   local st = Storage.new({
     nc = nc,
     pins = pins,
+    loader = storageLoad,
     clip = clip,
     summary = view.summaryPreview,
     dir = D,

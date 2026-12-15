@@ -5,6 +5,7 @@ local pins = require("../pinboard/lib/pins")
 local clip = require("../pinboard/lib/clipboard")
 local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
+local storageLoad = require("../pinboard/lib/storage_load")
 local capture = require("../pinboard/lib/capture")
 local view = require("../pinboard/lib/view")
 
@@ -55,7 +56,7 @@ local function host(opts)
       return { exitCode = 0, stdout = "", stderr = "", timedOut = false }
     end
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview, loader = storageLoad })
   st.loaded = true -- the startup job is not part of these specs
   local counter = 0
   local d = {

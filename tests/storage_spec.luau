@@ -4,6 +4,7 @@ local fakeNc = require("./fake_nc")
 local pins = require("../pinboard/lib/pins")
 local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
+local storageLoad = require("../pinboard/lib/storage_load")
 local clip = require("../pinboard/lib/clipboard")
 local view = require("../pinboard/lib/view")
 
@@ -52,7 +53,7 @@ local function setup(store)
   elseif type(store) == "string" then
     nc.fs[D .. "/pins.json"] = store
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview, loader = storageLoad })
   return nc, st
 end
 
@@ -365,7 +366,7 @@ T.test("a partly invalid store whose save fails leaves pins.json byte-identical"
   T.eq(nc.fs[D .. "/pins.json"], raw)
   T.eq({ ids(st.list), st.skipOrphans }, { { A }, true })
   -- a restart finds the original again and repeats the same policy
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview, loader = storageLoad })
   T.truthy(runLoad(again, nc))
   T.eq(ids(again.list), { A })
 end)
@@ -861,7 +862,7 @@ T.test("a rollback whose rename back fails keeps the id and recovers at the next
   T.eq(trashNames(nc), { B .. ".png" })
   -- restart: the image goes back before the purge
   nc.clearFailures()
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview, loader = storageLoad })
   runLoad(again, nc)
   T.eq({ ids(again.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
 end)
