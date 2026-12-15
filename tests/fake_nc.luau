@@ -95,7 +95,7 @@ function M.new()
   -- in the language of the session: the host calls setlocale (main.cpp:273). An
   -- empty path never exists, and a file renamed onto itself stays as it is.
   function nc.renameFile(from, to)
-    if fails("rename", from .. " " .. to) then
+    if from ~= "" and fails("rename", from .. " " .. to) then
       return false, "Permission denied"
     elseif nc.fs[from] == nil then
       return false, nc.noEntry
