@@ -154,6 +154,67 @@ function M.remove(list, id)
   return out, removed
 end
 
+-- The order that also holds the deleted pins, which keep their slot so an
+-- Undo can put them back where they were. `order` is that order before a
+-- change, `list` the visible pins after it (new pins, moves, deletes) and
+-- `hidden` the set of deleted ids. A live pin keeps the position `list` gives
+-- it; a deleted pin stays right behind the live pin it followed, or right in
+-- front of the first live pin when none came before it, and moves with that
+-- pin. Returns the new order (a new table); the input is never mutated.
+function M.mergeOrder(order, list, hidden)
+  local alive = {}
+  for _, pin in ipairs(list) do
+    alive[pin.id] = true
+  end
+  local before, behind, head, last = {}, {}, {}, nil
+  for _, pin in ipairs(order) do
+    if hidden[pin.id] then
+      if last ~= nil then
+        behind[last] = behind[last] or {}
+        table.insert(behind[last], pin)
+      else
+        table.insert(head, pin)
+      end
+    elseif alive[pin.id] then
+      if last == nil then
+        before[pin.id] = head
+        head = {}
+      end
+      last = pin.id
+    end
+  end
+  local out = {}
+  for _, pin in ipairs(list) do
+    for _, gone in ipairs(before[pin.id] or {}) do
+      table.insert(out, gone)
+    end
+    table.insert(out, pin)
+    for _, gone in ipairs(behind[pin.id] or {}) do
+      table.insert(out, gone)
+    end
+  end
+  -- no live pin at all: the deleted ones stay in their order
+  for _, gone in ipairs(head) do
+    table.insert(out, gone)
+  end
+  return out
+end
+
+-- Where `id` goes in the visible list: one past the visible pins in front of
+-- it in `order`. Nil when `id` is not in `order`.
+function M.slotOf(order, hidden, id)
+  local shown = 0
+  for _, pin in ipairs(order) do
+    if pin.id == id then
+      return shown + 1
+    end
+    if not hidden[pin.id] then
+      shown += 1
+    end
+  end
+  return nil
+end
+
 local function isHex64(s)
   return type(s) == "string" and #s == 64 and s:find("^[0-9a-f]+$") ~= nil
 end

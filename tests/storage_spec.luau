@@ -394,11 +394,13 @@ T.test("a deleted id stays taken so it cannot be reused", function()
   T.truthy(pins.takenSet(st.list, st.trashIds)[A])
 end)
 
-T.test("a delete records the pin and its index for a restore", function()
+T.test("a delete records the pin for a restore and keeps its slot in the order", function()
   local nc, st = setup({ text(A, "a"), text(B, "b"), text(C, "c") })
   runLoad(st, nc)
   T.eq(st:deletePin(B), "deleted")
-  T.eq(st.trashed, { [B] = { pin = text(B, "b"), index = 2 } })
+  T.eq(st.trashed, { [B] = { pin = text(B, "b") } })
+  T.eq({ ids(st.list), ids(st.order) }, { { A, C }, { A, B, C } })
+  T.eq(ids(stored(nc)), { A, C }, "pins.json never holds the deleted pin")
 end)
 
 T.test("a failed or unknown delete records nothing", function()
@@ -425,7 +427,7 @@ T.test("restorePin of an unknown id reports missing and changes nothing", functi
   T.eq({ ids(st.list), trashNames(nc) }, { { A }, {} })
 end)
 
-T.test("restorePin puts a text pin back at its old index", function()
+T.test("restorePin puts a text pin back in its old slot", function()
   local nc, st = setup({ text(A, "a"), text(B, "b"), text(C, "c") })
   runLoad(st, nc)
   st:deletePin(B)
@@ -445,7 +447,7 @@ T.test("restorePin moves an image back into images/", function()
   T.eq(ids(stored(nc)), { A, B })
 end)
 
-T.test("restorePin clamps an index past the end of a shorter list", function()
+T.test("restorePin of the last pin after the one before it went lands at the end", function()
   local nc, st = setup({ text(A, "a"), text(B, "b"), text(C, "c") })
   runLoad(st, nc)
   st:deletePin(C)
@@ -463,6 +465,188 @@ T.test("a restored id can be deleted and restored again", function()
   T.eq(st:restorePin(A), "restored")
   T.eq(ids(st.list), { A, B })
   T.eq(st:restorePin(A), "missing")
+end)
+
+-- Undo order -------------------------------------------------------------
+-- A restore puts the pin back between the pins it sat between, whatever
+-- happened to the list since: the deleted pin keeps its slot in an order that
+-- also holds the deleted ones (st.order), while st.list and pins.json only
+-- ever hold the visible pins.
+
+local D4 = "19b1bebd903-0000000d"
+local N = "19b1bebd904-0000000e"
+
+local function four()
+  return { text(A, "a"), text(B, "b"), text(C, "c"), text(D4, "d") }
+end
+
+T.test("deleting two pins and undoing them in the same order restores the original order", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  T.eq(st:deletePin(B), "deleted")
+  T.eq(st:deletePin(C), "deleted")
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { A, B, D4 })
+  T.eq(st:restorePin(C), "restored")
+  T.eq({ ids(st.list), ids(stored(nc)), ids(st.order) }, { { A, B, C, D4 }, { A, B, C, D4 }, { A, B, C, D4 } })
+end)
+
+-- The pins of `base` that are not in `gone`, in the order of `base`.
+local function without(base, gone)
+  local out = {}
+  for _, id in ipairs(base) do
+    if not gone[id] then
+      table.insert(out, id)
+    end
+  end
+  return out
+end
+
+-- Every sequence of `depth` steps: each step deletes or undoes one of the four
+-- pins (whichever it is not now), so 4^depth sequences. After every step the
+-- list and pins.json must be the original order minus the deleted pins.
+T.test("every order of deleting and undoing four pins keeps the original relative order", function()
+  local base = { A, B, C, D4 }
+  local depth = 6
+  local function replay(steps)
+    local nc, st = setup(four())
+    runLoad(st, nc)
+    local gone, trail = {}, {}
+    for _, id in ipairs(steps) do
+      local outcome
+      if gone[id] then
+        outcome = st:restorePin(id)
+        gone[id] = nil
+      else
+        outcome = st:deletePin(id)
+        gone[id] = true
+      end
+      table.insert(trail, id)
+      local want = without(base, gone)
+      local label = table.concat(trail, ">")
+      T.eq(outcome == "restored" or outcome == "deleted", true, "step outcome after " .. label)
+      T.eq(ids(st.list), want, "list after " .. label)
+      T.eq(ids(stored(nc)), want, "pins.json after " .. label)
+    end
+  end
+  local function walk(steps)
+    if #steps == depth then
+      return replay(steps)
+    end
+    for _, id in ipairs(base) do
+      local nextSteps = table.clone(steps)
+      table.insert(nextSteps, id)
+      walk(nextSteps)
+    end
+  end
+  walk({})
+end)
+
+T.test("a pin added between a delete and its undo does not move the restored pin", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { N, A, B, C, D4 })
+  T.eq(ids(stored(nc)), { N, A, B, C, D4 })
+end)
+
+T.test("a pin moved to the top between a delete and its undo leaves the others in place", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  T.truthy(st:commit(pins.moveToTop(st.list, 3)))
+  T.eq(ids(st.list), { D4, A, C })
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { D4, A, B, C })
+end)
+
+T.test("a restored pin follows the pin it was behind when that one is moved", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  local moved = pins.move(st.list, D4, A, "before")
+  T.truthy(st:commit(moved))
+  T.eq(ids(st.list), { D4, A, C })
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { D4, A, B, C })
+  st:deletePin(B)
+  T.truthy(st:commit(pins.move(st.list, A, D4, "after")))
+  T.eq(ids(st.list), { D4, A, C }, "A was already behind D4")
+  T.truthy(st:commit(pins.move(st.list, A, C, "after")))
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { D4, C, A, B }, "the deleted pin stayed behind A")
+end)
+
+T.test("a deleted first pin comes back first even after a new pin was added", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(A)
+  T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
+  T.eq(st:restorePin(A), "restored")
+  T.eq(ids(st.list), { N, A, B, C, D4 })
+end)
+
+T.test("a deleted last pin comes back last, and all of them can be deleted and undone", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  for _, id in ipairs({ D4, A, C, B }) do
+    st:deletePin(id)
+  end
+  T.eq({ ids(st.list), ids(stored(nc)), ids(st.order) }, { {}, {}, { A, B, C, D4 } })
+  T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
+  for _, id in ipairs({ C, D4, B, A }) do
+    T.eq(st:restorePin(id), "restored")
+  end
+  T.eq(ids(st.list), { N, A, B, C, D4 })
+end)
+
+T.test("a failed save between a delete and its undo leaves the order as it was", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  nc.failOn("write", "pins.json.tmp")
+  T.falsy(st:commit(pins.prepend(st.list, text(N, "n"))))
+  T.eq(st:deletePin(C), "failed")
+  nc.clearFailures()
+  T.eq({ ids(st.list), ids(st.order) }, { { A, C, D4 }, { A, B, C, D4 } })
+  T.eq(st:restorePin(B), "restored")
+  T.eq({ ids(st.list), ids(stored(nc)) }, { { A, B, C, D4 }, { A, B, C, D4 } })
+end)
+
+T.test("a failed restore keeps the deleted pin's slot for the retry", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  st:deletePin(C)
+  nc.failOn("write", "pins.json.tmp")
+  T.eq(st:restorePin(C), "failed")
+  nc.clearFailures()
+  T.eq({ ids(st.list), ids(st.order) }, { { A, D4 }, { A, B, C, D4 } })
+  T.eq(st:restorePin(C), "restored")
+  T.eq(st:restorePin(B), "restored")
+  T.eq(ids(st.list), { A, B, C, D4 })
+end)
+
+T.test("a restore that finds the text pinned again drops the slot of the deleted pin", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  st:commit(pins.prepend(st.list, text(N, "b")))
+  T.eq(st:restorePin(B), "duplicate")
+  T.eq(ids(st.order), { N, A, C, D4 })
+  st:deletePin(C)
+  T.eq(st:restorePin(C), "restored")
+  T.eq(ids(st.list), { N, A, C, D4 })
+end)
+
+T.test("the order is rebuilt from the file at a load, with no deleted pin in it", function()
+  local nc, st = setup(four())
+  runLoad(st, nc)
+  st:deletePin(B)
+  runLoad(st, nc)
+  T.eq({ ids(st.list), ids(st.order) }, { { A, C, D4 }, { A, C, D4 } })
 end)
 
 T.test("restorePin discards the entry when the same text was pinned again", function()

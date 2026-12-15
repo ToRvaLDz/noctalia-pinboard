@@ -15,6 +15,7 @@ cd "$(dirname "$0")/.." || exit 1
 ROWS=$(cat <<'ROWS_END'
 host_service_spec.luau|service|if res.timedOut then|if false then
 host_service_spec.luau|service|      notifyDeleted(id)|
+host_service_spec.luau|service|  local list = store ~= nil and store.list or {}|  local list = store ~= nil and store.order or {}
 host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
 host_panel_spec.luau|panel|text = view.flatPreview(pin.text)|text = view.preview(pin.text)

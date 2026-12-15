@@ -1,6 +1,9 @@
 --!nonstrict
 -- Durable store of the pin list under the plugin data dir. Memory (`list`) is
 -- replaced only after a successful save, so memory and pins.json agree.
+-- `order` is the same list plus the pins deleted in this session, each in the
+-- slot it had, so an Undo puts a pin back between the pins it sat between;
+-- only `list` is ever saved, published or counted.
 -- deps: nc (host fs + json), pins (pure model), dir, nowMs(), log(msg),
 --       notify(key, subst, isError).
 local M = {}
@@ -11,8 +14,9 @@ function M.new(deps)
     deps = deps,
     dir = deps.dir,
     list = {},
+    order = {}, -- list plus the deleted pins of `trashed`, in their slots
     trashIds = {}, -- ids staged in trash/ (live in memory only)
-    trashed = {}, -- id -> { pin, index } of deletes that can still be restored
+    trashed = {}, -- id -> { pin } of deletes that can still be restored
     dirty = false, -- memory holds something pins.json does not
     skipOrphans = false, -- a damaged load: orphan removal waits for a clean one
     pendingBackup = nil, -- { name, bytes } of a backup copy that failed to write
@@ -84,6 +88,7 @@ function M:commit(list)
     return false
   end
   self.list = list
+  self.order = self.deps.pins.mergeOrder(self.order, list, self.trashed)
   self.dirty = false
   return true
 end
@@ -176,6 +181,7 @@ function M:startup(list)
     self.dirty = true
   end
   self.list = list
+  self.order = list
   self.loaded = true
 end
 
@@ -208,10 +214,12 @@ function M:deletePin(id)
   local wasReserved = self.trashIds[id] == true
   self.trashIds[id] = true
   local staged = self:stage(pin)
-  if staged ~= nil and self:save(pins.remove(self.list, id)) then
-    self.list = pins.remove(self.list, id)
+  local rest = pins.remove(self.list, id)
+  if staged ~= nil and self:save(rest) then
+    self.list = rest
     self.dirty = false
-    self.trashed[id] = { pin = pin, index = index }
+    self.trashed[id] = { pin = pin }
+    self.order = pins.mergeOrder(self.order, rest, self.trashed)
     return "deleted"
   end
   self:rollback(pin, staged, wasReserved)
@@ -230,13 +238,14 @@ function M:restorePin(id)
   local pin = entry.pin
   local base = pin.kind == "image" and pin.file:match("[^/]+$") or nil
   if self:alreadyPinned(pin) then
+    self.order = (pins.remove(self.order, id))
     self:discardTrashed(id, base)
     return "duplicate"
   end
   if base ~= nil and not self:imageBack(pin, base) then
     return self:restoreFailed()
   end
-  local list = pins.insertAt(self.list, pin, entry.index)
+  local list = pins.insertAt(self.list, pin, pins.slotOf(self.order, self.trashed, id) or 1)
   if not self:save(list) then
     self:rollbackRestore(pin, base)
     return self:restoreFailed()
