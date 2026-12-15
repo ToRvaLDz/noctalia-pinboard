@@ -19,9 +19,11 @@
 --   noctalia msg plugin torvaldz/pinboard:service all restore <id>
 --   noctalia msg plugin torvaldz/pinboard:service all move <id> before:<anchor-id>
 --   noctalia msg plugin torvaldz/pinboard:service all move <id> after:<anchor-id>
+--   noctalia msg plugin torvaldz/pinboard:service all pin-history <entry-id>
 --   noctalia msg plugin torvaldz/pinboard:service all dump
---   pinboard.cmd = { action = "pin" | "delete" | "copy" | "restore" | "move" | "dump",
---                    id = "<id>", arg = "before:<id>" | "after:<id>" (move only),
+--   pinboard.cmd = { action = "pin" | "pin-history" | "delete" | "copy" | "restore" | "move"
+--                              | "dump",
+--                    id = "<id>" (for pin-history: the native history entry id), arg = "before:<id>" | "after:<id>" (move only),
 --                    seq = n, src = "panel" | "widget" }
 --     (from the UI entries). The channel is best effort, at most once per set:
 --     the host delivers one set to each watcher once, so every command runs
@@ -29,6 +31,11 @@
 --     service starts is not replayed. seq only matches the answer of a verb
 --     that expects one (note-new, note-open); src names the writer.
 --   A delete raises a notification with an Undo button that sends restore.
+--   pin-history <entry-id> pins the text of one entry of Noctalia's clipboard
+--     history (ids: noctalia msg clipboard-list). It needs a Noctalia that has
+--     noctalia.clipboardEntryText; without it the answer is one notification.
+--     It starts no process and writes only pins.json. The native id is used
+--     for the read only, the Fissato gets its own id.
 --
 -- NoteCards (the same queue, one more store):
 --   pinboard.notes  { rev, ready, blocked, count, notes = [{ id, title, preview,
@@ -276,6 +283,14 @@ local function pinJob(src)
       end
     end
     capture.run(ctx, d)
+  end
+end
+
+-- Pins the text of one entry of Noctalia's native clipboard history. Like the
+-- widget's pin it raises no success notification: only the widget has one (#8).
+local function historyPinJob(entryId)
+  return function(ctx)
+    capture.runEntry(ctx, deps, entryId)
   end
 end
 
@@ -600,6 +615,8 @@ local function dispatch(action, id, arg, src, seq)
     end
   elseif cmd.action == "pin" then
     queue:push(pinJob(src))
+  elseif cmd.action == "pin-history" then
+    queue:push(historyPinJob(cmd.entryId))
   elseif cmd.action == "delete" then
     queue:push(deleteJob(cmd.id))
   elseif cmd.action == "move" then

@@ -19,6 +19,7 @@ host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
 host_service_spec.luau|service|  if ready then|  if true then
 host_service_spec.luau|service|    if src == WIDGET_SRC then|    if true then
+host_history_spec.luau|service|  elseif cmd.action == "pin-history" then|  elseif false then
 host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
 host_widget_spec.luau|widget|  if type(count) == "number" and count >= 1 then|  if type(count) == "number" and count >= 0 then
 host_widget_spec.luau|widget|  noctalia.togglePanel(PANEL_ID)|

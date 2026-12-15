@@ -332,9 +332,20 @@ end
 
 -- The single strict parser, shared by IPC (after splitPayload) and the
 -- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
+--
+-- pin-history carries a native clipboard history id, not a Fissato id. On the
+-- wire it travels in the generic `id` argument (pinboard.cmd.id, or the IPC
+-- payload); dispatch hands it to this parser only. Past the parser it exists
+-- as cmd.entryId and cmd.id is nil for this verb, because a native id such as
+-- 1765700000000-12345678 also passes isValidId, the guard for paths.
 function M.parseCommand(action, id, arg)
   if action == "pin" or action == "dump" or action == "note-export-all" or action == "note-from-selection" then
     return { action = action }
+  elseif action == "pin-history" then
+    if M.isValidEntryId(id) then
+      return { action = action, entryId = id }
+    end
+    return nil, "invalid id"
   elseif action == "move" or action == "note-move" then
     return parseMove(action, id, arg)
   elseif type(action) == "string" and ID_ACTIONS[action] then

@@ -245,6 +245,25 @@ T.test("parseCommand accepts delete, copy and restore only for a valid id", func
   end
 end)
 
+T.test("parseCommand accepts pin-history for a valid native id and keeps it as entryId only", function()
+  local native = "1765700000000-12345678" -- also passes isValidId: the shapes can overlap
+  T.truthy(pins.isValidId(native))
+  for _, id in ipairs({ native, "a", "Mixed_Case-9", string.rep("x", 128) }) do
+    local cmd = pins.parseCommand("pin-history", id)
+    T.eq(cmd, { action = "pin-history", entryId = id })
+    T.eq(cmd.id, nil, "the native id never lands in cmd.id")
+  end
+  T.eq(pins.parseCommand("pin-history", "a", "ignored"), { action = "pin-history", entryId = "a" })
+end)
+
+T.test("parseCommand rejects pin-history without a valid native id", function()
+  for _, bad in ipairs({ "", "../x", "x y", "a/b", "a.b", "é", string.rep("x", 129), " a", "a\n", 5, true }) do
+    local cmd, reason = pins.parseCommand("pin-history", bad)
+    T.eq({ cmd, reason }, { nil, "invalid id" }, tostring(bad))
+  end
+  T.eq({ pins.parseCommand("pin-history", nil) }, { nil, "invalid id" })
+end)
+
 T.test("parseCommand accepts move with a before or after anchor", function()
   T.eq(pins.parseCommand("move", A, "before:" .. B), { action = "move", id = A, place = "before", anchor = B })
   T.eq(pins.parseCommand("move", A, "after:" .. B), { action = "move", id = A, place = "after", anchor = B })

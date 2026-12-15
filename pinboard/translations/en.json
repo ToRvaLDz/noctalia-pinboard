@@ -9,6 +9,8 @@
     "text_not_utf8": "Text is not valid UTF-8",
     "no_wl_clipboard": "wl-clipboard is missing: only text can be pinned",
     "capture_failed": "Could not read the clipboard",
+    "history_unavailable": "The clipboard history is not available",
+    "history_read_failed": "Could not read the clipboard history entry",
     "save_failed": "Could not save the pinboard",
     "delete_failed": "Could not delete the pin",
     "store_corrupt": "The pinboard store was damaged; a copy of the original was kept",
