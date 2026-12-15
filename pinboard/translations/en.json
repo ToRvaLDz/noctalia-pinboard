@@ -11,6 +11,7 @@
     "capture_failed": "Could not read the clipboard",
     "history_unavailable": "The clipboard history is not available",
     "history_read_failed": "Could not read the clipboard history entry",
+    "history_copy_failed": "Could not copy the history entry",
     "save_failed": "Could not save the pinboard",
     "delete_failed": "Could not delete the pin",
     "store_corrupt": "The pinboard store was damaged; a copy of the original was kept",

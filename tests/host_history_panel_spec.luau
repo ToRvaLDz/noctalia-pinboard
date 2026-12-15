@@ -360,4 +360,149 @@ T.test("every state of the column uses only props the host knows", function()
   end
 end)
 
+-- Row click: copy the full text, then close -----------------------------------
+
+local LONG = string.rep("long text ", 30) .. "\nlast line" -- past the 200-byte preview
+
+-- A booted, open panel whose history answers are held until released.
+local function openHeld(entries)
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory(entries)
+    host:holdEntryReads(true)
+  end)
+  return h, pnl
+end
+
+local function release(h)
+  h:releaseEntryReads()
+  h:drain()
+end
+
+local function errors(h)
+  local out = {}
+  for _, note in ipairs(h.notes) do
+    table.insert(out, note.kind .. ":" .. note.body)
+  end
+  return out
+end
+
+T.test("a row click copies the full text, not the preview, then closes the panel", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", LONG), text("e2") })
+  end)
+  pnl:click("hbody:e1")
+  h:drain()
+  T.eq(h.copies, { { text = LONG, mime = "text/plain" } })
+  T.eq(pnl.isOpen, false)
+  T.eq(#h.notes, 0)
+end)
+
+T.test("a click on the lock of a Bloccata row copies too", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("p1", "locked text", { pinned = true }) })
+  end)
+  pnl:click("hlock:p1")
+  h:drain()
+  T.eq(h.copies, { { text = "locked text", mime = "text/plain" } })
+  T.eq(pnl.isOpen, false)
+end)
+
+T.test("a read that fails notifies and leaves the panel open", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "x", { unreadable = true }) })
+  end)
+  pnl:click("hbody:e1")
+  h:drain()
+  T.eq(errors(h), { "error:notify.history_copy_failed" })
+  T.eq(h.copies, {})
+  T.eq(pnl.isOpen, true)
+end)
+
+T.test("a refused copy notifies and leaves the panel open", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "x") })
+    host.clipboardOk = false
+  end)
+  pnl:click("hbody:e1")
+  h:drain()
+  T.eq(errors(h), { "error:notify.history_copy_failed" })
+  T.eq(pnl.isOpen, true)
+end)
+
+T.test("a full read queue (false) notifies at once, before any answer", function()
+  local h, pnl = openHeld({ text("e1", "x") })
+  for _ = 1, 4 do
+    T.truthy(pnl.nc.clipboardEntryText("e1", function() end))
+  end
+  pnl:click("hbody:e1")
+  pnl:_runOne()
+  T.eq(errors(h), { "error:notify.history_copy_failed" })
+  T.eq(h:heldEntryReads(), 4, "the refused read was never queued")
+  T.eq(pnl.isOpen, true)
+  release(h)
+end)
+
+-- The token: an answer that is not for the latest click or opening does nothing
+
+T.test("token: click, close, reopen, release: nothing is copied and the new opening stays open", function()
+  local h, pnl = openHeld({ text("e1", "old answer") })
+  pnl:click("hbody:e1")
+  h:drain()
+  T.eq(h:heldEntryReads(), 1)
+  pnl:dismiss()
+  h:drain()
+  pnl:open()
+  h:drain()
+  release(h)
+  T.eq(h.copies, {})
+  T.eq(pnl.isOpen, true)
+  T.eq(#h.notes, 0)
+end)
+
+T.test("token: click, close, release: nothing is copied", function()
+  local h, pnl = openHeld({ text("e1", "late answer") })
+  pnl:click("hbody:e1")
+  h:drain()
+  pnl:dismiss()
+  h:drain()
+  release(h)
+  T.eq(h.copies, {})
+  T.eq(pnl.isOpen, false)
+  T.eq(#h.notes, 0)
+end)
+
+T.test("token: click A, click B, release both: only B is copied, then the panel closes", function()
+  local h, pnl = openHeld({ text("a", "text of A"), text("b", "text of B") })
+  pnl:click("hbody:a")
+  pnl:click("hbody:b")
+  h:drain()
+  T.eq(h:heldEntryReads(), 2)
+  release(h)
+  T.eq(h.copies, { { text = "text of B", mime = "text/plain" } })
+  T.eq(pnl.isOpen, false)
+end)
+
+T.test("token: a stale answer that would fail notifies nothing", function()
+  local h, pnl = openHeld({ text("e1", "x", { unreadable = true }) })
+  pnl:click("hbody:e1")
+  h:drain()
+  pnl:dismiss()
+  h:drain()
+  release(h)
+  T.eq(#h.notes, 0)
+end)
+
+T.test("token: a history change that redraws the column does not make the answer stale", function()
+  local h, pnl = openHeld({ text("e1", "still wanted") })
+  pnl:click("hbody:e1")
+  h:drain()
+  h:setHistory({ text("e0", "newer"), text("e1", "still wanted") })
+  local renders = pnl.renders
+  h:advance(1000)
+  T.eq(pnl.renders, renders + 1, "the column was redrawn while the read was held")
+  release(h)
+  T.eq(h.copies, { { text = "still wanted", mime = "text/plain" } })
+  T.eq(pnl.isOpen, false)
+end)
+
 T.finish()

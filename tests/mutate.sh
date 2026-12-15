@@ -23,6 +23,9 @@ host_panel_spec.luau|panel|query = view.flatPreview(pins.trim(query))|query = pi
 host_service_spec.luau|service|  if ready then|  if true then
 host_service_spec.luau|service|    if src == WIDGET_SRC then|    if true then
 host_history_spec.luau|service|  elseif cmd.action == "pin-history" then|  elseif false then
+host_history_panel_spec.luau|panel|    if token ~= copyToken then|    if false then
+host_history_panel_spec.luau|panel|  local token = copyToken + 1|  local token = copyToken
+host_history_panel_spec.luau|panel|  isOpen = false|  isOpen = false; copyToken -= 1
 host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
 host_widget_spec.luau|widget|  if type(count) == "number" and count >= 1 then|  if type(count) == "number" and count >= 0 then
 host_widget_spec.luau|widget|  noctalia.togglePanel(PANEL_ID)|

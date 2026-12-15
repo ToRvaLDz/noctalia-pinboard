@@ -44,6 +44,7 @@ local dataDir = nil
 local historyEntries = nil
 local historyKey = nil
 local historyNode = nil
+local copyToken = 0
 
 math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
 
@@ -101,7 +102,6 @@ local function refreshHistory()
   return true
 end
 
-copyEntry = function(_id) end
 pinEntry = function(_id) end
 
 local function dropHistory()
@@ -118,6 +118,40 @@ local function sendCmd(action, id, arg)
   seq = view.nextSeq(noctalia.state.get(CMD_KEY), "panel", seq)
   noctalia.state.set(CMD_KEY, { action = action, id = id, arg = arg, seq = seq, src = "panel" })
   return seq
+end
+
+local function historyCopyFailed()
+  noctalia.notifyError(tr("notify.title"), tr("notify.history_copy_failed"))
+end
+
+-- A row click: copy the full text of the entry, then close the panel, but only
+-- once the text has arrived and the copy succeeded (closing first would hide a
+-- failure). Every click, opening and close moves copyToken, and the answer
+-- checks its own value first: an answer that is not for the latest click or
+-- opening does nothing, because a late write could replace something the user
+-- copied since. One check covers the copy and the close: they run in the same
+-- callback, with no other event between them.
+copyEntry = function(id)
+  local token = copyToken + 1
+  copyToken = token
+  local read = noctalia.clipboardEntryText
+  local started = read ~= nil and read(id, function(text, err)
+    if token ~= copyToken then
+      noctalia.log("history copy: dropped the answer of an older click or opening")
+      return
+    end
+    if text == nil then
+      noctalia.log("history copy: entry not read: " .. tostring(err))
+      return historyCopyFailed()
+    end
+    if not noctalia.copyToClipboard(text, "text/plain") then
+      return historyCopyFailed()
+    end
+    panel.close()
+  end)
+  if not started then
+    historyCopyFailed()
+  end
 end
 
 local function copyAndClose(id)
@@ -489,6 +523,7 @@ end
 
 function onOpen(context)
   isOpen = true
+  copyToken += 1
   dropHistory()
   snapshot = noctalia.state.get(SNAPSHOT_KEY)
   notesTab.onOpen(noctalia.state.get(NOTES_KEY))
@@ -502,6 +537,7 @@ end
 function onClose()
   notesTab.onClose()
   isOpen = false
+  copyToken += 1
   dropHistory()
 end
 
