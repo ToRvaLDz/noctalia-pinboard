@@ -230,6 +230,36 @@ T.test("parseCommand rejects a malformed move", function()
   T.eq(pins.parseCommand("move", "bad", "before:" .. B), nil)
 end)
 
+T.test("parseCommand accepts the note id verbs only for a valid id", function()
+  for _, action in ipairs({ "note-new", "note-open", "note-delete", "note-restore", "note-export" }) do
+    T.eq(pins.parseCommand(action, A), { action = action, id = A })
+    for _, bad in ipairs({ "", "../x", "x y", A .. "/..", "19b1", " " .. A, A .. "\n", 5 }) do
+      local cmd, reason = pins.parseCommand(action, bad)
+      T.eq({ cmd, type(reason) }, { nil, "string" }, action .. " " .. tostring(bad))
+    end
+    T.eq(pins.parseCommand(action, nil), nil)
+  end
+end)
+
+T.test("parseCommand accepts note-move with a before or after anchor", function()
+  T.eq(pins.parseCommand("note-move", A, "before:" .. B), { action = "note-move", id = A, place = "before", anchor = B })
+  T.eq(pins.parseCommand("note-move", A, "after:" .. B), { action = "note-move", id = A, place = "after", anchor = B })
+end)
+
+T.test("parseCommand rejects a malformed note-move", function()
+  for _, arg in ipairs({ "", "before:", "before:" .. A, "after:" .. A, "before:../x", "over:" .. B, B, " before:" .. B, 7 }) do
+    local cmd, reason = pins.parseCommand("note-move", A, arg)
+    T.eq({ cmd, type(reason) }, { nil, "string" }, tostring(arg))
+  end
+  T.eq(pins.parseCommand("note-move", A, nil), nil)
+  T.eq(pins.parseCommand("note-move", "bad", "before:" .. B), nil)
+end)
+
+T.test("parseCommand accepts note-export-all and ignores id and arg", function()
+  T.eq(pins.parseCommand("note-export-all"), { action = "note-export-all" })
+  T.eq(pins.parseCommand("note-export-all", "../x", 3), { action = "note-export-all" })
+end)
+
 T.test("parseCommand ignores id and arg for pin and dump", function()
   T.eq(pins.parseCommand("pin", A, "x"), { action = "pin" })
   T.eq(pins.parseCommand("dump", "x", 3), { action = "dump" })

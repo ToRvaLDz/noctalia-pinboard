@@ -292,10 +292,19 @@ function M.splitPayload(payload)
   return id, rest
 end
 
-local ID_ACTIONS = { delete = true, copy = true, restore = true }
+local ID_ACTIONS = {
+  delete = true,
+  copy = true,
+  restore = true,
+  ["note-new"] = true,
+  ["note-open"] = true,
+  ["note-delete"] = true,
+  ["note-restore"] = true,
+  ["note-export"] = true,
+}
 
 -- "before:<id>" or "after:<id>"; the anchor must be a valid id other than `id`.
-local function parseMove(id, arg)
+local function parseMove(action, id, arg)
   if not M.isValidId(id) then
     return nil, "invalid id"
   end
@@ -306,16 +315,16 @@ local function parseMove(id, arg)
   if (place ~= "before" and place ~= "after") or not M.isValidId(anchor) or anchor == id then
     return nil, "invalid move"
   end
-  return { action = "move", id = id, place = place, anchor = anchor }
+  return { action = action, id = id, place = place, anchor = anchor }
 end
 
 -- The single strict parser, shared by IPC (after splitPayload) and the
 -- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
 function M.parseCommand(action, id, arg)
-  if action == "pin" or action == "dump" then
+  if action == "pin" or action == "dump" or action == "note-export-all" then
     return { action = action }
-  elseif action == "move" then
-    return parseMove(id, arg)
+  elseif action == "move" or action == "note-move" then
+    return parseMove(action, id, arg)
   elseif type(action) == "string" and ID_ACTIONS[action] then
     if M.isValidId(id) then
       return { action = action, id = id }
