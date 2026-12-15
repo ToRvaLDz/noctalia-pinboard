@@ -19,6 +19,7 @@ host_service_spec.luau|service|  local list = store ~= nil and store.list or {}|
 host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
 host_interrupt_spec.luau|service|    summary = view.summaryPreview,|    summary = view.preview,
+host_interrupt_spec.luau|service|    if store:takeRecoveryWish() then|    if false then
 host_panel_spec.luau|panel|query = view.flatPreview(found.query)|query = found.query
 host_search_spec.luau|panel|  if answer.req ~= searchSeq then|  if false then
 host_search_spec.luau|panel|  if answer.rev ~= snapshotRev() then|  if false then

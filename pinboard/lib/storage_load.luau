@@ -30,7 +30,8 @@ local MIGRATE_SLICE = 50
 
 function M.begin(st, s)
   st.loaded, st.blocked, st.skipOrphans, st.unlisted = false, false, false, false
-  st.pendingBackups, st.refused, st.recovered = {}, nil, false
+  st.pendingBackups, st.refused = {}, nil
+  st.recovered, st.wantsRecovery = false, false
   s.list, s.held, s.changed = {}, {}, false
   if not M.ensureDirs(st) then
     return M.unreadable(st, s, "data dir")
@@ -131,7 +132,8 @@ function M.quarantine(st, s, contents)
   st.skipOrphans = true
   s.corrupt = true
   st:expectUnlisted()
-  st:backup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents)
+  st:queueBackup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents, true)
+  st:flushBackups()
 end
 
 -- Version 1 to 2: write every text, keep the original bytes as pins.json.v1,
@@ -161,7 +163,7 @@ end
 -- saved by a later change, but only behind a pins.json.v1, which holds the
 -- texts that have no file.
 function M.commitMigration(st, s)
-  st:queueBackup(st.LEGACY_COPY, s.original)
+  st:queueBackup(st.LEGACY_COPY, s.original, true)
   if st.unlisted or not st:flushBackups() or s.holdTexts or not st:write(s.list) then
     s.keepIndex, s.holdTexts = true, true
     st:fail("notify.save_failed")

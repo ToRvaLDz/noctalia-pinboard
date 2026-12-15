@@ -32,6 +32,7 @@ local RECOVERED_DIR = "recovered"
 -- Files moved to recovered/ per callback, and how many of them the log names.
 local RECOVER_SLICE = 50
 local LOGGED_IDS = 3
+local MAX_COPIES = 100
 
 function M.new(deps)
   return setmetatable({
@@ -42,9 +43,10 @@ function M.new(deps)
     trashIds = {}, -- ids staged in trash/ (live in memory only)
     trashed = {}, -- id -> { pin } of deletes that can still be restored
     skipOrphans = false, -- the index was damaged or missing: nothing is purged
-    pendingBackups = {}, -- { name, bytes } of the backup copies that failed to write
+    pendingBackups = {}, -- { name, bytes, replace } of the backup copies that failed to write
     recovered = false, -- something went to recovered/ and the user was not told yet
     unlisted = false, -- or the state of keepUnlisted: files may have lost their record
+    wantsRecovery = false, -- a save was refused because of `unlisted`
     blocked = false, -- pins.json could not be read: never overwrite it
     loaded = false, -- a load completed: until then saves are refused
   }, M)
@@ -83,7 +85,8 @@ end
 function M:flushBackups()
   local left = {}
   for _, backup in ipairs(self.pendingBackups) do
-    if not self:writeAtomic(backup.name, backup.bytes) then
+    local write = backup.replace and self.writeAtomic or self.writeCopy
+    if not write(self, backup.name, backup.bytes) then
       table.insert(left, backup)
     end
   end
@@ -91,14 +94,10 @@ function M:flushBackups()
   return #left == 0
 end
 
-function M:backup(name, bytes)
-  self:queueBackup(name, bytes)
-  return self:flushBackups()
-end
-
-function M:queueBackup(name, bytes)
+-- replace: the copy may take the place of a file with that name.
+function M:queueBackup(name, bytes, replace)
   local all = table.clone(self.pendingBackups)
-  table.insert(all, { name = name, bytes = bytes })
+  table.insert(all, { name = name, bytes = bytes, replace = replace == true })
   self.pendingBackups = all
 end
 
@@ -114,12 +113,11 @@ end
 
 -- The save without the loaded gate, for the load itself.
 function M:write(list)
-  -- the copy of pins.json.v1 first: a backup may be about to replace that file
-  local ready = not self.blocked and self:unlistedKept(list)
-  if self.loaded and self.recovered then
-    self:tellRecovered("notify.files_recovered")
-  end
-  if not ready or not self:flushBackups() then
+  -- before the backups: one may replace a pins.json.v1 that is not copied yet
+  if self.unlisted then
+    self.wantsRecovery = true
+    return false
+  elseif self.blocked or not self:flushBackups() then
     return false
   end
   local bytes = self.deps.nc.json.encode(self.deps.pins.encode(list))
@@ -146,9 +144,9 @@ function M:expectUnlisted(onlyLegacy)
 end
 
 -- One step of those moves, small enough for a callback: "listed" or "moved" when
--- there is more to do, "done", or "failed". The load runs them to the end; what
--- failed there is tried again at every save, from the listing on, and nothing is
--- saved before it is done.
+-- there is more to do, "done", or "failed". The load runs them to the end. After a
+-- failure nothing is saved, and the first refused save asks for a job that starts
+-- again from the listing (recover).
 function M:keepUnlisted(list)
   local work = self.unlisted
   if not work then
@@ -170,13 +168,27 @@ function M:keepUnlisted(list)
   return outcome
 end
 
--- The same for a save: one slice of moves, and true when that was the last.
-function M:unlistedKept(list)
-  local outcome
-  repeat
-    outcome = self:keepUnlisted(list)
-  until outcome ~= "listed"
-  return outcome == "done"
+-- True once after a save was refused because of those moves: update() then runs
+-- recover as a job. Not while the store is blocked or loading: the list is empty
+-- then, and every file would look like one without a record.
+function M:takeRecoveryWish()
+  local wish = self.wantsRecovery and self:canSave()
+  self.wantsRecovery = false
+  return wish
+end
+
+-- The job that tries again what failed at the load, one step per callback.
+function M:recover(ctx, cb)
+  local outcome = self:canSave() and self:keepUnlisted(self.list) or "failed"
+  if outcome == "listed" or outcome == "moved" then
+    return self.deps.later(ctx.guard(function()
+      self:recover(ctx, cb)
+    end))
+  end
+  if outcome == "done" and self.recovered then
+    self:tellRecovered("notify.files_recovered")
+  end
+  cb()
 end
 
 function M:tellRecovered(key)
@@ -249,25 +261,30 @@ end
 -- (the migration could not write its file). So its bytes are copied too, beside
 -- an earlier copy with other bytes.
 function M:keepLegacyCopy()
-  local nc = self.deps.nc
-  local bytes, err = nc.readFile(self:path(M.LEGACY_COPY))
+  local bytes, err = self.deps.nc.readFile(self:path(M.LEGACY_COPY))
   if bytes == nil then
     self.deps.log("pins.json.v1 cannot be copied: " .. tostring(err))
     return false
   end
-  local base = RECOVERED_DIR .. "/" .. M.LEGACY_COPY
-  local rel, n = base, 1
-  while not self:isMissing(rel) do
-    local earlier = nc.readFile(self:path(rel))
-    if earlier == nil or earlier == bytes then
-      return earlier ~= nil -- one that cannot be read is tried again at the next save
-    end
-    n += 1
-    rel = base .. "-" .. n
-  end
-  local ok = self:writeAtomic(rel, bytes)
-  self.recovered = self.recovered or ok
+  local ok, new = self:writeCopy(RECOVERED_DIR .. "/" .. M.LEGACY_COPY, bytes)
+  self.recovered = self.recovered or (ok and new)
   return ok
+end
+
+-- Writes a copy that never replaces another one: <rel>, or <rel>-2 and so on when
+-- that name is taken. Returns ok, and whether it is new: the same bytes are kept
+-- once.
+function M:writeCopy(rel, bytes)
+  for n = 1, MAX_COPIES do
+    local name = n == 1 and rel or rel .. "-" .. n
+    if self:isMissing(name) then
+      return self:writeAtomic(name, bytes), true
+    elseif self.deps.nc.readFile(self:path(name)) == bytes then
+      return true, false
+    end
+  end
+  self.deps.log("no free name for a copy: " .. rel)
+  return false, false
 end
 
 function M:commit(list)
@@ -284,7 +301,8 @@ end
 -- findText gave it. When the index cannot be saved the file goes away again; if
 -- that fails too the next load adopts the text.
 function M:addText(id, text, preview)
-  if not self:canSave() then
+  self.wantsRecovery = self.wantsRecovery or self.unlisted ~= false
+  if self.unlisted or not self:canSave() then
     self:fail("notify.save_failed")
     return false
   end

@@ -121,6 +121,15 @@ function M.process(nc)
   function p.reload()
     p.queue:push(loadJob("reload"), "load")
   end
+  -- What update() of service.luau does for the store.
+  function p.tick()
+    st:tick()
+    if st:takeRecoveryWish() then
+      p.queue:push(function(ctx)
+        st:recover(ctx, ctx.done)
+      end, "recovery")
+    end
+  end
   -- fn(ctx, st) as a job; it must end by itself or raise.
   function p.run(fn)
     p.queue:push(function(ctx)

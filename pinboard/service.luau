@@ -600,6 +600,11 @@ function update()
   queue:expire()
   if store ~= nil then
     store:tick()
+    if store:takeRecoveryWish() then
+      queue:push(function(ctx)
+        store:recover(ctx, ctx.done)
+      end, "recovery")
+    end
   end
   runLater()
   search:tick()

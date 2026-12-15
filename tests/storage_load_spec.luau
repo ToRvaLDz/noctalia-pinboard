@@ -299,6 +299,7 @@ for how, damage in pairs(DAMAGE) do
       F.create(p, C, "new")
       T.eq({ nc.fs[INDEX], nc.fs[IMG] or nc.fs[KEPT], nc.notes[#nc.notes].key }, { before, "png", "notify.save_failed" })
       nc.clearFailures()
+      p.tick()
       F.create(p, C, "new")
       T.eq({ F.storedIds(nc)[1], nc.fs[KEPT] }, { C, "png" })
     end
@@ -338,8 +339,9 @@ T.test("files that can move only at a later save are told then", function()
   T.eq(F.keys(nc), { "notify.store_corrupt" })
   nc.clearFailures()
   F.create(p, C, "new")
+  p.tick()
   F.create(p, "19b1bebd904-0000000f", "newer")
-  T.eq(F.keys(nc), { "notify.store_corrupt", "notify.files_recovered" })
+  T.eq(F.keys(nc), { "notify.store_corrupt", "notify.save_failed", "notify.files_recovered" })
 end)
 
 -- `count` images without a record beside one listed text, pins.json damaged.
@@ -410,16 +412,33 @@ T.test("a load stopped half way through the moves is finished by the next one", 
   end
 end)
 
-T.test("moves that failed at the load are tried 50 at a time at every save, which waits for the last", function()
-  local nc, seen = manyUnlisted(120)
+T.test("a save never moves the files that failed at the load: it asks for a job that does", function()
+  local nc, seen = manyUnlisted(200)
   nc.failOn("rename", "recovered/", 60)
   local p = F.start(nc)
-  T.eq(seen.moved, 60)
+  p.tick()
+  T.eq(seen.moved, 60, "nothing to save yet, so no retry")
   nc.clearFailures()
+  nc.failOn("remove", "texts/")
   F.create(p, C, "new")
-  T.eq({ seen.moved, seen.worst, nc.fs[INDEX], F.ids(p.st.list) }, { 110, 50, "{", { A } })
+  nc.clearFailures()
+  T.eq({ seen.moved, nc.fs[INDEX], F.ids(p.st.list) }, { 60, "{", { A } })
+  T.eq({ F.keys(nc)[#nc.notes], nc.fs[file(C)] }, { "notify.save_failed", nil }, "refused before its file is written")
+  p.tick()
+  T.eq({ seen.moved, seen.worst, nc.fs[INDEX] }, { 200, 50, "{" })
   F.create(p, C, "new")
-  T.eq({ seen.atSave, F.storedIds(nc) }, { 120, { C, A } })
+  T.eq({ seen.atSave, F.storedIds(nc) }, { 200, { C, A } })
+end)
+
+T.test("a retry that fails waits for the next refused save", function()
+  local nc, seen = manyUnlisted(3)
+  nc.failOn("rename", "recovered/")
+  local p = F.start(nc)
+  F.create(p, C, "new")
+  p.tick()
+  local lines = #nc.logs
+  p.tick()
+  T.eq({ #nc.logs, seen.moved, nc.fs[INDEX] }, { lines, 0, "{" })
 end)
 
 T.test("a store without left-over files makes no recovered/", function()
@@ -557,12 +576,12 @@ T.test("a pins.json.v1 that fileExists does not see is compared and copied all t
 end)
 
 T.test("an earlier copy of pins.json.v1 that cannot be read is not replaced", function()
-  local nc = halfMigrated()
+  local nc, bytes = halfMigrated()
   nc.fs[V1_KEPT], nc.fs[INDEX] = "an earlier one", "{"
   blind(nc, "recovered/pins.json.v1")
   nc.failOn("read", "recovered/")
   F.create(F.start(nc), E, "echo")
-  T.eq({ nc.fs[V1_KEPT], nc.fs[INDEX] }, { "an earlier one", "{" })
+  T.eq({ nc.fs[V1_KEPT], nc.fs[V1_KEPT .. "-2"] }, { "an earlier one", bytes })
 end)
 
 T.test("a record that is bad while the store still is version 1 keeps the original bytes", function()
