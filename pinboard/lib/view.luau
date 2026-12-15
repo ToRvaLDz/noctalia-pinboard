@@ -226,13 +226,15 @@ M.PANE_GAP = 12
 
 -- The panel's root tree. historyNode is whatever the history hook returned
 -- (nil or false: no column); tabsNode is the tabs pane content. `ui` is the
--- host's constructor table, injected so this stays pure.
+-- host's constructor table, injected so this stays pure. Both panes have a key:
+-- without one the host would rebuild the tabs, and the input being edited, when
+-- the history column appears or goes away while the panel is open.
 function M.paneRoot(ui, historyNode, tabsNode)
   local children = {}
   if M.hasHistory(historyNode) then
-    table.insert(children, ui.column({ width = M.HISTORY_WIDTH }, { historyNode }))
+    table.insert(children, ui.column({ key = "pane-history", width = M.HISTORY_WIDTH }, { historyNode }))
   end
-  table.insert(children, ui.column({ flexGrow = 1 }, { tabsNode }))
+  table.insert(children, ui.column({ key = "pane-tabs", flexGrow = 1 }, { tabsNode }))
   return ui.row({ flexGrow = 1, gap = M.PANE_GAP }, children)
 end
 
