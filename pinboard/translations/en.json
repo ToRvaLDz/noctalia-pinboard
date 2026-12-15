@@ -15,7 +15,19 @@
     "deleted": "Fissato deleted",
     "undo": "Undo",
     "restore_failed": "Could not restore the Fissato",
-    "copy_failed": "Could not copy the Fissato"
+    "copy_failed": "Could not copy the Fissato",
+    "note_deleted": "NoteCard deleted",
+    "note_delete_failed": "Could not delete the NoteCard",
+    "note_restore_failed": "Could not restore the NoteCard",
+    "note_corrupt": "A NoteCard file was damaged and was set aside",
+    "notes_unreadable": "The NoteCards could not be read; saving is disabled until it is fixed and Noctalia is restarted",
+    "notes_limit": "Limit of {limit} NoteCards reached: delete one to add another",
+    "note_too_large": "The NoteCard is too large: the last change was not saved",
+    "notes_exported": {
+      "one": "Exported {count} NoteCard to {dir}",
+      "other": "Exported {count} NoteCards to {dir}"
+    },
+    "notes_export_failed": "Could not export to {dir}"
   },
   "panel": {
     "tab_pins": "Fissati",
@@ -37,6 +49,10 @@
     "max_image_mb": {
       "label": "Maximum image size",
       "description": "Largest image that can be pinned (MiB)"
+    },
+    "export_dir": {
+      "label": "Export folder",
+      "description": "Where NoteCards are exported as .txt files"
     }
   }
 }

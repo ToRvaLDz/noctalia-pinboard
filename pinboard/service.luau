@@ -25,6 +25,27 @@
 --     the service starts is not replayed.
 --   A delete raises a notification with an Undo button that sends restore.
 --
+-- NoteCards (the same queue, one more store):
+--   pinboard.notes  { rev, ready, blocked, count, notes = [{ id, title, preview,
+--     color, created, updated, seq }] }  summaries only: a full body never
+--     travels on this key. blocked means read-only (something could not be read).
+--   pinboard.cmd note verbs (from the panel; each also needs the writer's seq):
+--     note-new <id>     reserve an id for a card that is not written yet
+--     note-open <id>    answer with the card's body
+--     note-delete <id>, note-restore <id>, note-export <id>,
+--     note-move <id> (before|after):<id>, note-export-all
+--     note-new and note-open are answered on pinboard.note_body
+--     { id, src, req, body, seq } | { id, src, req, refused = "limit" | "blocked" }
+--     | { id, src, req, missing = true }, where src and req echo the request.
+--     Over IPC only the verbs without an answer work (IPC carries no seq).
+--   pinboard.note_save { id, title, body, color, create, seq, src } the panel's
+--     autosave, gated by its own per-writer seq. A save set before a command
+--     is handled before it: state.set notifies synchronously into the service's
+--     one mailbox, and every event pushes onto the FIFO queue in that order
+--     (noctalia-v5 v5.7.0, luau_host.cpp:3260-3262, plugin_state_store.cpp:12-30,
+--     script_runtime.cpp:639-646, 717-760).
+--   noctalia msg plugin torvaldz/pinboard:service all note-export-all
+--
 -- Logic lives in lib/*.luau as injected leaves so it can be tested under the
 -- luau CLI; this file only wires them to the host.
 
@@ -33,9 +54,17 @@ local clip = require("./lib/clipboard.luau")
 local Queue = require("./lib/queue.luau")
 local Storage = require("./lib/storage.luau")
 local capture = require("./lib/capture.luau")
+local notes = require("./lib/notes.luau")
+local NotesStore = require("./lib/notes_store.luau")
+local export = require("./lib/export.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
+local NOTES_KEY = "pinboard.notes"
+local NOTE_BODY_KEY = "pinboard.note_body"
+local NOTE_SAVE_KEY = "pinboard.note_save"
+-- The manifest default; used when the setting reads as empty.
+local DEFAULT_EXPORT_DIR = "~/Documents/Pinboard"
 local MAX_JOB_MS = 60000
 local WATCHDOG_TICK_MS = 1000
 
@@ -45,6 +74,10 @@ local ready = false
 -- Capturing an image needs wl-paste, copying one back needs wl-copy.
 local imagesSupported = noctalia.commandExists("wl-paste") and noctalia.commandExists("wl-copy")
 local store = nil
+local notesStore = nil
+local previousNotes = noctalia.state.get(NOTES_KEY)
+local notesRev = type(previousNotes) == "table" and tonumber(previousNotes.rev) or 0
+local notesReady = false
 
 -- options (optional): the host's notification options, e.g. action buttons.
 local function notify(key, subst, isError, options)
@@ -68,6 +101,17 @@ local function publish()
   )
 end
 
+-- Summaries of the held cards. No store (no data dir) is the error state.
+local function publishNotes()
+  notesRev += 1
+  local list = notesStore ~= nil and notesStore:summaries() or {}
+  local blocked = notesStore == nil or notesStore.blocked
+  noctalia.state.set(NOTES_KEY, { rev = notesRev, ready = notesReady, blocked = blocked, count = #list, notes = list })
+  noctalia.log(
+    string.format("publish notes rev=%d ready=%s blocked=%s count=%d", notesRev, tostring(notesReady), tostring(blocked), #list)
+  )
+end
+
 -- Ids also carry the clock, and newId skips taken ids, so a weak seed is harmless.
 math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
 
@@ -85,6 +129,7 @@ local function startStore()
     return false
   end
   store = Storage.new({ nc = noctalia, pins = pins, dir = dir, nowMs = noctalia.nowMs, log = noctalia.log, notify = notify })
+  notesStore = NotesStore.new({ nc = noctalia, notes = notes, dir = dir, nowMs = noctalia.nowMs, log = noctalia.log, notify = notify })
   deps = {
     nc = noctalia,
     st = store,
@@ -198,6 +243,29 @@ local function copyJob(id)
   end
 end
 
+-- The published notes, read back like the snapshot.
+local function dumpNotes()
+  local published = noctalia.state.get(NOTES_KEY)
+  if type(published) ~= "table" then
+    noctalia.log("dump notes: nothing published")
+    return
+  end
+  local ids = {}
+  for i, summary in ipairs(published.notes or {}) do
+    ids[i] = summary.id
+  end
+  noctalia.log(
+    string.format(
+      "dump notes rev=%d ready=%s blocked=%s count=%d ids=%s",
+      published.rev,
+      tostring(published.ready),
+      tostring(published.blocked),
+      published.count,
+      table.concat(ids, ",")
+    )
+  )
+end
+
 -- Reads the published snapshot back, so what a client would see is what is logged.
 local function dump()
   local snap = noctalia.state.get(SNAPSHOT_KEY)
@@ -221,17 +289,203 @@ local function dump()
       limit
     )
   )
+  dumpNotes()
 end
 
--- Shared by onIpc and the pinboard.cmd watcher: one strict parser.
-local function dispatch(action, id, arg)
+-- NoteCards ---------------------------------------------------------------
+
+local UNDO_NOTE_ACTION = "undo_note"
+
+local function notifyNoteDeleted(id)
+  notify("notify.note_deleted", nil, false, {
+    actions = { { id = UNDO_NOTE_ACTION, label = noctalia.tr("notify.undo") } },
+    onAction = "onPinboardNotifyAction",
+    context = id,
+  })
+end
+
+-- The answer to note-new / note-open: src and req echo the request's writer and seq.
+local function answerNote(req, id, fields)
+  local answer = { id = id, src = req.src, req = req.seq }
+  for key, value in pairs(fields) do
+    answer[key] = value
+  end
+  noctalia.state.set(NOTE_BODY_KEY, answer)
+end
+
+local function noteNewJob(id, req)
+  return function(ctx)
+    local ok, why = notesStore:reserve(id)
+    answerNote(req, id, ok and { body = "", seq = 0 } or { refused = why })
+    ctx.done()
+  end
+end
+
+local function noteOpenJob(id, req)
+  return function(ctx)
+    local card = notesStore:get(id)
+    if card == nil then
+      answerNote(req, id, { missing = true })
+    else
+      answerNote(req, id, { body = card.body, seq = notesStore.seqs[id] or 0 })
+    end
+    ctx.done()
+  end
+end
+
+local SAVE_REJECTED = { deleted = true, unknown = true, exists = true }
+
+-- One save of the autosave. A failed write was already notified by the store.
+local function noteSaveJob(save, seq)
+  return function(ctx)
+    local outcome = notesStore:applySave(save, seq)
+    if outcome == "created" or outcome == "updated" then
+      if ctx.alive() then
+        publishNotes()
+      end
+    elseif outcome == "limit" then
+      notify("notify.notes_limit", { limit = notes.MAX_CARDS }, true)
+    elseif outcome == "blocked" then
+      notify("notify.notes_unreadable", nil, true)
+    elseif SAVE_REJECTED[outcome] then
+      noctalia.log("note save for " .. save.id .. " rejected: " .. outcome)
+    end
+    ctx.done()
+  end
+end
+
+local function noteDeleteJob(id)
+  return function(ctx)
+    local outcome = notesStore:delete(id)
+    if outcome == "deleted" and ctx.alive() then
+      publishNotes()
+      notifyNoteDeleted(id)
+    elseif outcome == "missing" then
+      noctalia.log("note-delete: unknown id " .. id)
+    elseif outcome == "blocked" then
+      notify("notify.notes_unreadable", nil, true)
+    end
+    ctx.done()
+  end
+end
+
+local function noteRestoreJob(id)
+  return function(ctx)
+    local outcome = notesStore:restore(id)
+    if outcome == "restored" and ctx.alive() then
+      publishNotes()
+    elseif outcome == "missing" then
+      notify("notify.note_restore_failed", nil, true)
+    elseif outcome == "blocked" then
+      notify("notify.notes_unreadable", nil, true)
+    end
+    ctx.done()
+  end
+end
+
+local function noteMoveJob(cmd)
+  return function(ctx)
+    local outcome = notesStore:move(cmd.id, cmd.anchor, cmd.place)
+    if outcome == "moved" and ctx.alive() then
+      publishNotes()
+    elseif outcome == "blocked" then
+      notify("notify.notes_unreadable", nil, true)
+    end
+    ctx.done()
+  end
+end
+
+-- Writes `cards` to the export folder and reports it. A relative folder is
+-- refused: the host's working directory is not the user's.
+local function exportCards(cards)
+  local configured = noctalia.getConfig("export_dir")
+  if type(configured) ~= "string" or configured == "" then
+    configured = DEFAULT_EXPORT_DIR
+  end
+  local dir = noctalia.expandPath(configured)
+  local items = {}
+  for i, card in ipairs(cards) do
+    items[i] = { title = card.title, body = card.body, fallback = "Untitled" }
+  end
+  local result, err = nil, "the export folder is not an absolute path"
+  if dir:sub(1, 1) == "/" then
+    result, err = export.writeAll(noctalia, dir, items)
+  end
+  if result == nil then
+    noctalia.log("export failed: " .. tostring(err))
+    return notify("notify.notes_export_failed", { dir = configured }, true)
+  end
+  if #result.names > 0 then
+    noctalia.notify(noctalia.tr("notify.title"), noctalia.trp("notify.notes_exported", #result.names, { dir = configured }))
+  end
+  if result.failed > 0 then
+    notify("notify.notes_export_failed", { dir = configured }, true)
+  end
+end
+
+local function noteExportJob(id)
+  return function(ctx)
+    local card = notesStore:get(id)
+    if card == nil then
+      noctalia.log("note-export: unknown id " .. id)
+    else
+      exportCards({ card })
+    end
+    ctx.done()
+  end
+end
+
+local function noteExportAllJob()
+  return function(ctx)
+    local cards = notesStore:ordered()
+    if #cards == 0 then
+      noctalia.log("note-export-all: no NoteCards")
+    else
+      exportCards(cards)
+    end
+    ctx.done()
+  end
+end
+
+-- note-new and note-open are answered to a writer: they need its src and seq,
+-- which IPC does not carry.
+local function noteJob(cmd, src, seq)
+  local action = cmd.action
+  local req = { src = src or "", seq = seq }
+  if (action == "note-new" or action == "note-open") and seq == nil then
+    noctalia.log("rejected command " .. action .. ": it needs the writer's seq")
+    return nil
+  elseif action == "note-new" then
+    return noteNewJob(cmd.id, req)
+  elseif action == "note-open" then
+    return noteOpenJob(cmd.id, req)
+  elseif action == "note-delete" then
+    return noteDeleteJob(cmd.id)
+  elseif action == "note-restore" then
+    return noteRestoreJob(cmd.id)
+  elseif action == "note-move" then
+    return noteMoveJob(cmd)
+  elseif action == "note-export" then
+    return noteExportJob(cmd.id)
+  end
+  return noteExportAllJob()
+end
+
+-- Shared by onIpc and the pinboard.cmd watcher: one strict parser. src and seq
+-- are the writer's (nil from IPC and from a notification action).
+local function dispatch(action, id, arg, src, seq)
   local cmd, reason = pins.parseCommand(action, id, arg)
   if cmd == nil then
     noctalia.log("rejected command " .. tostring(action) .. ": " .. tostring(reason))
   elseif cmd.action == "dump" then
     dump()
-  elseif store == nil then
+  elseif store == nil or notesStore == nil then
     noctalia.log("command ignored: no store")
+  elseif cmd.action:sub(1, 5) == "note-" then
+    local job = noteJob(cmd, src, seq)
+    if job ~= nil then
+      queue:push(job)
+    end
   elseif cmd.action == "pin" then
     queue:push(function(ctx)
       capture.run(ctx, deps)
@@ -254,13 +508,41 @@ noctalia.state.watch(CMD_KEY, function(cmd)
   local accepted, seen = pins.acceptSeq(lastBySrc, cmd)
   lastBySrc = seen
   if accepted then
-    dispatch(cmd.action, cmd.id, cmd.arg)
+    dispatch(cmd.action, cmd.id, cmd.arg, cmd.src, cmd.seq)
+  end
+end)
+
+-- The autosave channel has its own per-writer seq gate; a save already stored
+-- when the service starts is not replayed.
+local _, lastSaveBySrc = pins.acceptSeq({}, noctalia.state.get(NOTE_SAVE_KEY))
+
+local function onNoteSave(payload)
+  local save, reason = notes.parseSave(payload)
+  if notesStore == nil then
+    noctalia.log("note save ignored: no store")
+  elseif save == nil then
+    noctalia.log("rejected note save: " .. tostring(reason))
+    if reason == "caps" then
+      notify("notify.note_too_large", nil, true)
+    end
+  else
+    queue:push(noteSaveJob(save, payload.seq))
+  end
+end
+
+noctalia.state.watch(NOTE_SAVE_KEY, function(payload)
+  local fresh, seen = pins.acceptSeq(lastSaveBySrc, payload)
+  lastSaveBySrc = seen
+  if fresh then
+    onNoteSave(payload)
   end
 end)
 
 noctalia.setUpdateInterval(WATCHDOG_TICK_MS)
 publish()
-if startStore() then
+local started = startStore()
+publishNotes()
+if started then
   queue:push(function(ctx)
     store:load(ctx, function()
       ready = true
@@ -268,9 +550,18 @@ if startStore() then
       ctx.done()
     end)
   end)
+  queue:push(function(ctx)
+    notesStore:load(ctx, function()
+      notesReady = true
+      publishNotes()
+      ctx.done()
+    end)
+  end)
 else
   ready = true
   publish()
+  notesReady = true
+  publishNotes()
 end
 
 function update()
@@ -285,5 +576,7 @@ end
 function onPinboardNotifyAction(actionId, context)
   if actionId == UNDO_ACTION then
     dispatch("restore", context)
+  elseif actionId == UNDO_NOTE_ACTION then
+    dispatch("note-restore", context)
   end
 end

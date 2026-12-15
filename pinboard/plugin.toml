@@ -28,6 +28,15 @@ min = 1
 max = 100
 step = 1
 
+# Plugin-level: the folder NoteCards are exported to as .txt files. A leading ~
+# is expanded by the service; the folder is created on the first export.
+[[setting]]
+key = "export_dir"
+type = "folder"
+label_key = "settings.export_dir.label"
+description_key = "settings.export_dir.description"
+default = "~/Documents/Pinboard"
+
 [[service]]
 id = "service"
 entry = "service.luau"
