@@ -49,7 +49,7 @@ local function host(opts)
       return { exitCode = 0, stdout = "", stderr = "", timedOut = false }
     end
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
   st.loaded = true -- the startup job is not part of these specs
   local counter = 0
   local d = {
@@ -59,6 +59,7 @@ local function host(opts)
     clip = clip,
     notify = nc.notify,
     flags = {},
+    later = nc.later,
     published = 0,
     rand = function()
       counter += 1
@@ -74,14 +75,10 @@ end
 
 -- Runs one capture job to completion; returns whether the job ended.
 local function pin(d)
-  local ended = false
   d.queue:push(function(ctx)
     capture.run(ctx, d)
-    if not ctx.alive() then
-      ended = true
-    end
   end)
-  return ended
+  return d.queue.current == nil
 end
 
 local function ids(list)

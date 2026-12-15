@@ -39,8 +39,24 @@ local function setup(store)
   elseif type(store) == "string" then
     nc.fs[D .. "/pins.json"] = store
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
   return nc, st
+end
+
+-- A job context that is always alive, for the calls that answer in a callback.
+local CTX = {
+  guard = function(fn)
+    return fn
+  end,
+}
+
+-- restorePin, run to its answer: nc.later runs everything before it returns.
+local function restore(st, id)
+  local outcome
+  st:restorePin(CTX, id, function(result)
+    outcome = result
+  end)
+  return outcome
 end
 
 -- Marks a store as loaded for tests that exercise save/commit without a load.
@@ -338,7 +354,7 @@ T.test("a partly invalid store whose save fails leaves pins.json byte-identical"
   T.eq(nc.fs[D .. "/pins.json"], raw)
   T.eq({ ids(st.list), st.dirty, st.skipOrphans }, { { A }, true, true })
   -- a restart finds the original again and repeats the same policy
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
   T.truthy(runLoad(again, nc))
   T.eq(ids(again.list), { A })
 end)
@@ -423,7 +439,7 @@ end)
 T.test("restorePin of an unknown id reports missing and changes nothing", function()
   local nc, st = setup({ text(A, "a") })
   runLoad(st, nc)
-  T.eq(st:restorePin(B), "missing")
+  T.eq(restore(st, B), "missing")
   T.eq({ ids(st.list), trashNames(nc) }, { { A }, {} })
 end)
 
@@ -431,7 +447,7 @@ T.test("restorePin puts a text pin back in its old slot", function()
   local nc, st = setup({ text(A, "a"), text(B, "b"), text(C, "c") })
   runLoad(st, nc)
   st:deletePin(B)
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq({ ids(st.list), ids(stored(nc)) }, { { A, B, C }, { A, B, C } })
   T.eq({ trashNames(nc), st.trashIds, st.trashed, st.dirty }, { {}, {}, {}, false })
 end)
@@ -441,7 +457,7 @@ T.test("restorePin moves an image back into images/", function()
   put(nc, "images/" .. B .. ".png", "img")
   runLoad(st, nc)
   st:deletePin(B)
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { A, B }, { B .. ".png" }, {} })
   T.eq(nc.fs[D .. "/images/" .. B .. ".png"], "img")
   T.eq(ids(stored(nc)), { A, B })
@@ -452,7 +468,7 @@ T.test("restorePin of the last pin after the one before it went lands at the end
   runLoad(st, nc)
   st:deletePin(C)
   st:deletePin(A)
-  T.eq(st:restorePin(C), "restored")
+  T.eq(restore(st, C), "restored")
   T.eq(ids(st.list), { B, C })
 end)
 
@@ -460,11 +476,11 @@ T.test("a restored id can be deleted and restored again", function()
   local nc, st = setup({ text(A, "a"), text(B, "b") })
   runLoad(st, nc)
   st:deletePin(A)
-  st:restorePin(A)
+  restore(st, A)
   T.eq(st:deletePin(A), "deleted")
-  T.eq(st:restorePin(A), "restored")
+  T.eq(restore(st, A), "restored")
   T.eq(ids(st.list), { A, B })
-  T.eq(st:restorePin(A), "missing")
+  T.eq(restore(st, A), "missing")
 end)
 
 -- Undo order -------------------------------------------------------------
@@ -485,9 +501,9 @@ T.test("deleting two pins and undoing them in the same order restores the origin
   runLoad(st, nc)
   T.eq(st:deletePin(B), "deleted")
   T.eq(st:deletePin(C), "deleted")
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { A, B, D4 })
-  T.eq(st:restorePin(C), "restored")
+  T.eq(restore(st, C), "restored")
   T.eq({ ids(st.list), ids(stored(nc)), ids(st.order) }, { { A, B, C, D4 }, { A, B, C, D4 }, { A, B, C, D4 } })
 end)
 
@@ -515,7 +531,7 @@ T.test("every order of deleting and undoing four pins keeps the original relativ
     for _, id in ipairs(steps) do
       local outcome
       if gone[id] then
-        outcome = st:restorePin(id)
+        outcome = restore(st, id)
         gone[id] = nil
       else
         outcome = st:deletePin(id)
@@ -553,7 +569,7 @@ T.test("every interleaving of four deletes with their undos keeps the original r
     local gone, trail = {}, {}
     for _, id in ipairs(steps) do
       if gone[id] then
-        T.eq(st:restorePin(id), "restored")
+        T.eq(restore(st, id), "restored")
         gone[id] = nil
       else
         T.eq(st:deletePin(id), "deleted")
@@ -589,7 +605,7 @@ T.test("a pin added between a delete and its undo does not move the restored pin
   runLoad(st, nc)
   st:deletePin(B)
   T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { N, A, B, C, D4 })
   T.eq(ids(stored(nc)), { N, A, B, C, D4 })
 end)
@@ -600,7 +616,7 @@ T.test("a pin moved to the top between a delete and its undo leaves the others i
   st:deletePin(B)
   T.truthy(st:commit(pins.moveToTop(st.list, 3)))
   T.eq(ids(st.list), { D4, A, C })
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { D4, A, B, C })
 end)
 
@@ -611,13 +627,13 @@ T.test("a restored pin follows the pin it was behind when that one is moved", fu
   local moved = pins.move(st.list, D4, A, "before")
   T.truthy(st:commit(moved))
   T.eq(ids(st.list), { D4, A, C })
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { D4, A, B, C })
   st:deletePin(B)
   T.truthy(st:commit(pins.move(st.list, A, D4, "after")))
   T.eq(ids(st.list), { D4, A, C }, "A was already behind D4")
   T.truthy(st:commit(pins.move(st.list, A, C, "after")))
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { D4, C, A, B }, "the deleted pin stayed behind A")
 end)
 
@@ -626,7 +642,7 @@ T.test("a deleted first pin comes back first even after a new pin was added", fu
   runLoad(st, nc)
   st:deletePin(A)
   T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
-  T.eq(st:restorePin(A), "restored")
+  T.eq(restore(st, A), "restored")
   T.eq(ids(st.list), { N, A, B, C, D4 })
 end)
 
@@ -639,7 +655,7 @@ T.test("a deleted last pin comes back last, and all of them can be deleted and u
   T.eq({ ids(st.list), ids(stored(nc)), ids(st.order) }, { {}, {}, { A, B, C, D4 } })
   T.truthy(st:commit(pins.prepend(st.list, text(N, "n"))))
   for _, id in ipairs({ C, D4, B, A }) do
-    T.eq(st:restorePin(id), "restored")
+    T.eq(restore(st, id), "restored")
   end
   T.eq(ids(st.list), { N, A, B, C, D4 })
 end)
@@ -653,7 +669,7 @@ T.test("a failed save between a delete and its undo leaves the order as it was",
   T.eq(st:deletePin(C), "failed")
   nc.clearFailures()
   T.eq({ ids(st.list), ids(st.order) }, { { A, C, D4 }, { A, B, C, D4 } })
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq({ ids(st.list), ids(stored(nc)) }, { { A, B, C, D4 }, { A, B, C, D4 } })
 end)
 
@@ -663,11 +679,11 @@ T.test("a failed restore keeps the deleted pin's slot for the retry", function()
   st:deletePin(B)
   st:deletePin(C)
   nc.failOn("write", "pins.json.tmp")
-  T.eq(st:restorePin(C), "failed")
+  T.eq(restore(st, C), "failed")
   nc.clearFailures()
   T.eq({ ids(st.list), ids(st.order) }, { { A, D4 }, { A, B, C, D4 } })
-  T.eq(st:restorePin(C), "restored")
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, C), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { A, B, C, D4 })
 end)
 
@@ -676,10 +692,10 @@ T.test("a restore that finds the text pinned again drops the slot of the deleted
   runLoad(st, nc)
   st:deletePin(B)
   st:commit(pins.prepend(st.list, text(N, "b")))
-  T.eq(st:restorePin(B), "duplicate")
+  T.eq(restore(st, B), "duplicate")
   T.eq(ids(st.order), { N, A, C, D4 })
   st:deletePin(C)
-  T.eq(st:restorePin(C), "restored")
+  T.eq(restore(st, C), "restored")
   T.eq(ids(st.list), { N, A, C, D4 })
 end)
 
@@ -696,10 +712,10 @@ T.test("restorePin discards the entry when the same text was pinned again", func
   runLoad(st, nc)
   st:deletePin(B)
   st:commit(pins.prepend(st.list, text(C, "b")))
-  T.eq(st:restorePin(B), "duplicate")
+  T.eq(restore(st, B), "duplicate")
   T.eq({ ids(st.list), ids(stored(nc)) }, { { C, A }, { C, A } })
   T.eq({ trashNames(nc), st.trashIds, st.trashed }, { {}, {}, {} })
-  T.eq(st:restorePin(B), "missing")
+  T.eq(restore(st, B), "missing")
 end)
 
 T.test("restorePin discards a deleted image whose sha was pinned again", function()
@@ -710,7 +726,7 @@ T.test("restorePin discards a deleted image whose sha was pinned again", functio
   local again = image(C, "png")
   put(nc, "images/" .. C .. ".png", "img")
   st:commit({ again })
-  T.eq(st:restorePin(B), "duplicate")
+  T.eq(restore(st, B), "duplicate")
   T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { C }, { C .. ".png" }, {} })
   T.eq({ st.trashIds, st.trashed }, { {}, {} })
 end)
@@ -721,7 +737,7 @@ T.test("restorePin still discards when the staged files cannot be removed", func
   st:deletePin(A)
   st:commit({ text(C, "a") })
   nc.failOn("remove", "trash/")
-  T.eq(st:restorePin(A), "duplicate")
+  T.eq(restore(st, A), "duplicate")
   T.eq({ st.trashIds, st.trashed }, { {}, {} })
 end)
 
@@ -731,12 +747,12 @@ T.test("restorePin fails and keeps the entry when the image cannot move back", f
   runLoad(st, nc)
   st:deletePin(B)
   nc.failOn("rename", "images/")
-  T.eq(st:restorePin(B), "failed")
+  T.eq(restore(st, B), "failed")
   T.eq(nc.notes[#nc.notes], { key = "notify.restore_failed", subst = nil, err = true })
   T.eq({ ids(st.list), ids(stored(nc)) }, { { A }, { A } })
   T.eq({ trashNames(nc), st.trashIds, st.trashed[B] ~= nil }, { { B .. ".json", B .. ".png" }, { [B] = true }, true })
   nc.clearFailures()
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { A, B })
 end)
 
@@ -746,12 +762,12 @@ T.test("restorePin rolls the image back to trash/ when the save fails", function
   runLoad(st, nc)
   st:deletePin(B)
   nc.failOn("write", "pins.json.tmp")
-  T.eq(st:restorePin(B), "failed")
+  T.eq(restore(st, B), "failed")
   T.eq(nc.notes[#nc.notes], { key = "notify.restore_failed", subst = nil, err = true })
   T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { A }, {}, { B .. ".json", B .. ".png" } })
   T.eq({ st.trashIds, st.trashed[B] ~= nil }, { { [B] = true }, true })
   nc.clearFailures()
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq({ ids(st.list), nc.names(D .. "/images") }, { { A, B }, { B .. ".png" } })
 end)
 
@@ -760,7 +776,7 @@ T.test("restorePin keeps a text entry when the save fails", function()
   runLoad(st, nc)
   st:deletePin(A)
   nc.failOn("write", "pins.json.tmp")
-  T.eq(st:restorePin(A), "failed")
+  T.eq(restore(st, A), "failed")
   T.eq(nc.notes[#nc.notes].key, "notify.restore_failed")
   T.eq({ ids(st.list), trashNames(nc), st.trashed[A] ~= nil }, { { B }, { A .. ".json" }, true })
 end)
@@ -772,13 +788,13 @@ T.test("restorePin logs a rollback that cannot move the image back and retries s
   st:deletePin(B)
   nc.failOn("write", "pins.json.tmp")
   nc.failOn("rename", "trash/" .. B .. ".png", 1) -- the move back works, the rollback does not
-  T.eq(st:restorePin(B), "failed")
+  T.eq(restore(st, B), "failed")
   T.truthy(nc.fs[D .. "/images/" .. B .. ".png"])
   T.truthy(nc.logs[#nc.logs]:find(B, 1, true))
   T.eq(st.trashed[B] ~= nil, true)
   -- the image is already in images/: the retry must not need the rename
   nc.clearFailures()
-  T.eq(st:restorePin(B), "restored")
+  T.eq(restore(st, B), "restored")
   T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
 end)
 
@@ -832,7 +848,7 @@ T.test("a rollback whose rename back fails keeps the id and recovers at the next
   T.eq(trashNames(nc), { B .. ".json", B .. ".png" })
   -- restart: the image goes back before the purge
   nc.clearFailures()
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
   runLoad(again, nc)
   T.eq({ ids(again.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
 end)

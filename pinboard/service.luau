@@ -141,30 +141,6 @@ local function random32()
   return math.random(0, 0xFFFF) * 65536 + math.random(0, 0xFFFF)
 end
 
-local deps = nil
-
-local function startStore()
-  local dir, err = noctalia.pluginDataDir()
-  if dir == nil then
-    noctalia.log("no data dir: " .. tostring(err))
-    notify("notify.save_failed", nil, true)
-    return false
-  end
-  store = Storage.new({ nc = noctalia, pins = pins, dir = dir, nowMs = noctalia.nowMs, log = noctalia.log, notify = notify })
-  notesStore = NotesStore.new({ nc = noctalia, notes = notes, dir = dir, nowMs = noctalia.nowMs, log = noctalia.log, notify = notify })
-  deps = {
-    nc = noctalia,
-    st = store,
-    pins = pins,
-    clip = clip,
-    rand = random32,
-    notify = notify,
-    publish = publish,
-    flags = {},
-  }
-  return true
-end
-
 -- later(fn) runs fn in a host callback of its own. The host gives one callback
 -- 25 ms of thread CPU (luau_host.cpp:4009-4015, script_runtime.cpp:54), so work
 -- that does not fit continues in a fresh one. The service sets a private state
@@ -195,6 +171,39 @@ local function runLater()
 end
 
 noctalia.state.watch(LATER_KEY, runLater)
+
+local deps = nil
+
+local function startStore()
+  local dir, err = noctalia.pluginDataDir()
+  if dir == nil then
+    noctalia.log("no data dir: " .. tostring(err))
+    notify("notify.save_failed", nil, true)
+    return false
+  end
+  store = Storage.new({
+    nc = noctalia,
+    pins = pins,
+    dir = dir,
+    nowMs = noctalia.nowMs,
+    log = noctalia.log,
+    notify = notify,
+    later = later,
+  })
+  notesStore = NotesStore.new({ nc = noctalia, notes = notes, dir = dir, nowMs = noctalia.nowMs, log = noctalia.log, notify = notify })
+  deps = {
+    nc = noctalia,
+    st = store,
+    pins = pins,
+    clip = clip,
+    rand = random32,
+    notify = notify,
+    publish = publish,
+    later = later,
+    flags = {},
+  }
+  return true
+end
 
 -- A job that threw, was stopped by the host's CPU budget or expired may have
 -- done half of its work: the user is told, whatever the job was.
@@ -247,15 +256,16 @@ end
 
 local function restoreJob(id)
   return function(ctx)
-    local outcome = store:restorePin(id)
-    if outcome == "restored" and ctx.alive() then
-      publish()
-    elseif outcome == "missing" then
-      notify("notify.restore_failed", nil, true)
-    elseif outcome == "duplicate" then
-      noctalia.log("restore: " .. id .. " was pinned again, nothing to restore")
-    end
-    ctx.done()
+    store:restorePin(ctx, id, function(outcome)
+      if outcome == "restored" then
+        publish()
+      elseif outcome == "missing" then
+        notify("notify.restore_failed", nil, true)
+      elseif outcome == "duplicate" then
+        noctalia.log("restore: " .. id .. " was pinned again, nothing to restore")
+      end
+      ctx.done()
+    end)
   end
 end
 
@@ -290,6 +300,18 @@ local function copyImage(ctx, pin)
   end
 end
 
+local function copyText(ctx, pin)
+  local started = store:readText(pin, ctx.guard(function(text)
+    if text ~= nil and noctalia.copyToClipboard(text, "text/plain") then
+      return ctx.done()
+    end
+    copyFailed(ctx)
+  end))
+  if not started then
+    copyFailed(ctx)
+  end
+end
+
 local function copyJob(id)
   return function(ctx)
     local index = pins.indexOf(store.list, id)
@@ -299,10 +321,7 @@ local function copyJob(id)
     end
     local pin = store.list[index]
     if pin.kind == "text" then
-      if noctalia.copyToClipboard(pin.text, "text/plain") then
-        return ctx.done()
-      end
-      return copyFailed(ctx)
+      return copyText(ctx, pin)
     end
     copyImage(ctx, pin)
   end

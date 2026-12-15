@@ -4,8 +4,11 @@
 -- `order` is the same list plus the pins deleted in this session, each in the
 -- slot it had, so an Undo puts a pin back between the pins it sat between;
 -- only `list` is ever saved, published or counted.
+-- The text of a Fissato is reached only through readText, findText and
+-- restorePin, which answer in a callback: nothing outside may expect a text in
+-- a pin of the list.
 -- deps: nc (host fs + json), pins (pure model), dir, nowMs(), log(msg),
---       notify(key, subst, isError).
+--       notify(key, subst, isError), later(fn) (fn in a fresh host callback).
 local M = {}
 M.__index = M
 
@@ -226,10 +229,33 @@ function M:deletePin(id)
   return "failed"
 end
 
--- Undo of a delete from this session. Returns "restored", "duplicate",
--- "missing" or "failed". The image goes back before the save, so the list
--- never shows a pin whose file is absent.
-function M:restorePin(id)
+-- cb(text) in a later callback, or cb(nil) when it cannot be read. Returns
+-- false, and never calls cb, when the read could not start.
+function M:readText(pin, cb)
+  self.deps.later(function()
+    cb(pin.text)
+  end)
+  return true
+end
+
+-- cb(index) of the text pin that holds exactly `text`, cb(nil) without one.
+function M:findText(ctx, text, cb)
+  self.deps.later(ctx.guard(function()
+    cb(self.deps.pins.findText(self.list, text))
+  end))
+end
+
+-- Undo of a delete from this session. cb("restored", "duplicate", "missing" or
+-- "failed").
+function M:restorePin(ctx, id, cb)
+  self.deps.later(ctx.guard(function()
+    cb(self:restoreNow(id))
+  end))
+end
+
+-- The image goes back before the save, so the list never shows a pin whose
+-- file is absent.
+function M:restoreNow(id)
   local pins = self.deps.pins
   local entry = self.trashed[id]
   if entry == nil then

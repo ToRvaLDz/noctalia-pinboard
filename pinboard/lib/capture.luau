@@ -4,7 +4,8 @@
 -- inside a queue job (ctx); every async callback goes through ctx.guard and
 -- every exit path removes its .incoming-* files.
 -- d: nc, st (storage), pins, clip, rand, notify(key, subst, isError),
---    publish(), flags (service-lifetime notices).
+--    publish(), flags (service-lifetime notices), later(fn) (fn in a fresh
+--    host callback).
 local M = {}
 
 local TIMEOUT = { list = 2000, text = 5000, image = 30000, sha = 10000 }
@@ -74,14 +75,9 @@ local function newId(job)
   return job.id
 end
 
-local function ingestText(job, text)
+-- The last step of a text pin. index: where the same text already is, or nil.
+local function storeText(job, text, index)
   local d = job.d
-  local verdict = d.clip.acceptText(text)
-  if verdict ~= "ok" then
-    local rule = TEXT_VERDICT[verdict]
-    return finish(job, rule[1], nil, rule[2])
-  end
-  local index = d.pins.findText(d.st.list, text)
   if index ~= nil then
     return commitAndPublish(job, d.pins.moveToTop(d.st.list, index))
   end
@@ -91,6 +87,24 @@ local function ingestText(job, text)
   end
   local pin = { id = id, kind = "text", text = text, created = math.floor(d.nc.nowMs()) }
   commitAndPublish(job, d.pins.prepend(d.st.list, pin))
+end
+
+-- The check, the search for the same text and the commit each run in a callback
+-- of their own: together they would not fit one CPU budget for a 1 MiB text.
+local function ingestText(job, text)
+  local d, ctx = job.d, job.ctx
+  local verdict = d.clip.acceptText(text)
+  if verdict ~= "ok" then
+    local rule = TEXT_VERDICT[verdict]
+    return finish(job, rule[1], nil, rule[2])
+  end
+  d.later(ctx.guard(function()
+    d.st:findText(ctx, text, function(index)
+      d.later(ctx.guard(function()
+        storeText(job, text, index)
+      end))
+    end)
+  end))
 end
 
 local function readText(job, path)
