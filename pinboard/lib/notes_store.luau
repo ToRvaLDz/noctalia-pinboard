@@ -235,25 +235,36 @@ function M:quarantine(id)
   return ok
 end
 
--- Sorts what the reads returned. Returns (cards list, keep ids, corrupt count).
-function M:classify(results, keep, canRename)
-  local notes, nc = self.deps.notes, self.deps.nc
+-- What one read became, decoded right where it arrived so that a load never
+-- decodes every card inside one host call: { id, card } for a valid card,
+-- { id, corrupt = true } for a file that does not decode, { id, err } for a read
+-- that failed.
+function M:outcome(id, contents, err)
+  if contents == nil then
+    return { id = id, err = err }
+  end
+  local card = self.deps.notes.decodeCard(self.deps.nc.json.decode(contents), id)
+  if card == nil then
+    return { id = id, corrupt = true }
+  end
+  return { id = id, card = card }
+end
+
+-- Sorts the outcomes of the reads. Returns (cards list, corrupt count); ids
+-- that must stay in the order without a card are added to `keep`.
+function M:classify(outcomes, keep, canRename)
   local cards, corrupt = {}, 0
-  for _, r in ipairs(results) do
-    local card = nil
-    if r.contents ~= nil then
-      card = notes.decodeCard(nc.json.decode(r.contents), r.id)
-    end
-    if card ~= nil then
-      table.insert(cards, card)
-    elseif r.contents == nil then
-      self.deps.log("card unreadable: " .. r.id .. ": " .. tostring(r.err))
-      keep[r.id] = true
-    else
+  for _, r in ipairs(outcomes) do
+    if r.card ~= nil then
+      table.insert(cards, r.card)
+    elseif r.corrupt then
       corrupt += 1
       if not canRename or not self:quarantine(r.id) then
         keep[r.id] = true
       end
+    else
+      self.deps.log("card unreadable: " .. r.id .. ": " .. tostring(r.err))
+      keep[r.id] = true
     end
   end
   return cards, corrupt
@@ -358,7 +369,7 @@ function M:loadBlocked(ctx, cb, order, status)
   local ids = status == "clean" and order or {}
   local results = {}
   self:readEach(ctx, ids, function(id, contents, err)
-    table.insert(results, { id = id, contents = contents, err = err })
+    table.insert(results, self:outcome(id, contents, err))
   end, function()
     local keep = {}
     local cards = self:classify(results, keep, false)
@@ -372,7 +383,7 @@ function M:loadNormal(ctx, cb, names, order, status)
   local ids, keep = self:candidates(order, names)
   local results = {}
   self:readEach(ctx, ids, function(id, contents, err)
-    table.insert(results, { id = id, contents = contents, err = err })
+    table.insert(results, self:outcome(id, contents, err))
   end, function()
     local cards, corrupt = self:classify(results, keep, true)
     if corrupt > 0 then
