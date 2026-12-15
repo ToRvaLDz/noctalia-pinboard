@@ -12,9 +12,15 @@
 
 local pins = require("./lib/pins.luau")
 local view = require("./lib/view.luau")
+local notes = require("./lib/notes.luau")
+local autosave = require("./lib/autosave.luau")
+local notesView = require("./lib/notes_view.luau")
+local NotesTab = require("./lib/notes_tab.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
+local NOTES_KEY = "pinboard.notes"
+local NOTE_BODY_KEY = "pinboard.note_body"
 local TAB_KEY = "pinboard.open_tab"
 local TAB_PINS = "pins"
 local TAB_NOTES = "notes"
@@ -32,8 +38,11 @@ local searchIndex = {}
 local searchIndexRev = nil
 local dataDir = nil
 
+math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
+
 local tr = noctalia.tr
 local render -- defined below; the callbacks that re-render are built before it
+local notesTab -- built once the pieces it needs (tabBar, stateBlock) exist
 
 -- The history column is filled by another ticket (#21). It is evaluated once
 -- per render, and view.hasHistory is the one rule that decides whether the
@@ -42,9 +51,11 @@ local function historyColumn(): any?
   return nil
 end
 
+-- Returns the command's seq: a request that expects an answer remembers it.
 local function sendCmd(action, id, arg)
   seq = view.nextSeq(noctalia.state.get(CMD_KEY), "panel", seq)
   noctalia.state.set(CMD_KEY, { action = action, id = id, arg = arg, seq = seq, src = "panel" })
+  return seq
 end
 
 local function copyAndClose(id)
@@ -91,7 +102,8 @@ local function visiblePins()
 end
 
 -- Centered message used by the loading, empty, no-match and Note states.
-local function stateBlock(glyph, glyphSize, glyphColor, title, hint)
+-- hintWidth caps the hint's width (420 when not given).
+local function stateBlock(glyph, glyphSize, glyphColor, title, hint, hintWidth)
   local body = {
     ui.glyph({ name = glyph, size = glyphSize, color = glyphColor }),
     ui.label({ text = title, fontSize = 15, fontWeight = "semibold", maxLines = 2, textAlign = "center" }),
@@ -101,7 +113,7 @@ local function stateBlock(glyph, glyphSize, glyphColor, title, hint)
       text = hint,
       fontSize = 13,
       color = "on_surface_variant",
-      maxWidth = 420,
+      maxWidth = hintWidth or 420,
       textAlign = "center",
     }))
   end
@@ -119,6 +131,9 @@ local function tabButton(id, label)
     align = "center",
     justify = "center",
     onClick = function()
+      if id ~= tab and tab == TAB_NOTES then
+        notesTab.leave()
+      end
       tab = id
       render()
     end,
@@ -359,26 +374,44 @@ local function pinsTab(hasHistory)
   return ui.column({ key = "tab-pins", flexGrow = 1, gap = 8 }, { tabBar(), table.unpack(body) })
 end
 
-local function notesTab(hasHistory)
-  return ui.column({ key = "tab-notes", flexGrow = 1, gap = 8 }, {
-    tabBar(),
-    stateBlock("notes", 40, "on_surface_variant/0.6", tr("panel.notes_placeholder"), tr("panel.notes_placeholder_hint")),
-  })
-end
-
 render = function()
   if not isOpen then
     return
   end
   local history = historyColumn()
   local hasHistory = view.hasHistory(history)
-  local tabs = tab == TAB_NOTES and notesTab(hasHistory) or pinsTab(hasHistory)
+  local tabs = tab == TAB_NOTES and notesTab.view(hasHistory) or pinsTab(hasHistory)
   panel.render(view.paneRoot(ui, history, tabs))
 end
+
+notesTab = NotesTab.new({
+  ui = ui,
+  tr = tr,
+  trp = noctalia.trp,
+  nc = noctalia,
+  panel = panel,
+  view = view,
+  notes = notes,
+  autosave = autosave,
+  pins = pins,
+  notesView = notesView,
+  sendCmd = sendCmd,
+  render = render,
+  tabBar = tabBar,
+  stateBlock = stateBlock,
+})
 
 noctalia.state.watch(SNAPSHOT_KEY, function(value)
   snapshot = value
   render()
+end)
+
+noctalia.state.watch(NOTES_KEY, function(value)
+  notesTab.onNotes(value)
+end)
+
+noctalia.state.watch(NOTE_BODY_KEY, function(answer)
+  notesTab.onAnswer(answer)
 end)
 
 -- The opening tab comes from the IPC context, else from the state key a
@@ -395,6 +428,7 @@ end
 function onOpen(context)
   isOpen = true
   snapshot = noctalia.state.get(SNAPSHOT_KEY)
+  notesTab.onOpen(noctalia.state.get(NOTES_KEY))
   tab = openingTab(context)
   query = ""
   inputKey += 1
@@ -402,7 +436,18 @@ function onOpen(context)
 end
 
 function onClose()
+  notesTab.onClose()
   isOpen = false
+end
+
+-- Frame ticks run only while a NoteCard change waits to be saved.
+function onFrameTick()
+  notesTab.onFrame()
+end
+
+-- Context menu of a NoteCard (its menu button's right click).
+function onNoteMenu(actionId, context)
+  notesTab.onMenu(actionId, context)
 end
 
 -- Context menu of a row. The context is checked against the snapshot: the

@@ -20,6 +20,9 @@ host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
 host_notes_spec.luau|service|  if fresh then|  if true then
 host_notes_spec.luau|service|      notifyNoteDeleted(id)|
+host_notes_panel_spec.luau|panel|        notesTab.leave()|
+host_notes_panel_spec.luau|panel|  notesTab.onClose()|
+host_notes_panel_spec.luau|panel|  notesTab.onFrame()|
 ROWS_END
 )
 

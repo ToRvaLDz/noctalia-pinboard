@@ -40,10 +40,33 @@
     "no_match": "No Fissati match \"{query}\"",
     "no_match_hint": "Image Fissati are hidden while searching.",
     "no_wl_clipboard": "wl-clipboard is not installed: only text can be pinned and image Fissati can't be copied back. Install wl-clipboard to enable images.",
-    "notes_placeholder": "NoteCards are coming soon",
-    "notes_placeholder_hint": "The Bacheca of NoteCards lands in a later update.",
     "copy": "Copy",
-    "delete": "Delete"
+    "delete": "Delete",
+    "open": "Open",
+    "export_txt": "Export .txt",
+    "export_all": "Export all",
+    "new_note": "New",
+    "back": "Back",
+    "saved": "Saved",
+    "untitled": "Untitled",
+    "note_title": "Title",
+    "note_body": "Write here",
+    "note_options": "Right-click for options",
+    "note_count": {
+      "one": "{count} NoteCard",
+      "other": "{count} NoteCards"
+    },
+    "note_count_limited": "{count} NoteCards. Limit of {limit} reached",
+    "notes_limit": "Limit of {limit} NoteCards reached",
+    "notes_read_only": "Read-only: the NoteCards could not be read",
+    "note_new_failed": "Could not create the NoteCard",
+    "note_too_long": "Too long: the last change was not added",
+    "notes_loading": "Loading NoteCards…",
+    "note_loading": "Loading the NoteCard…",
+    "notes_empty_title": "No NoteCards yet",
+    "notes_empty_hint": "Use New to write one. NoteCards save as you type.",
+    "notes_blocked_title": "The NoteCards could not be read",
+    "notes_blocked_hint": "Saving is disabled until it is fixed and Noctalia is restarted."
   },
   "settings": {
     "max_image_mb": {
