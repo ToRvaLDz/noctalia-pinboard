@@ -94,7 +94,8 @@ function M.shellQuote(s)
   return "'" .. escaped .. "'"
 end
 
--- The only sh -c strings the service builds. --no-newline stops wl-paste
+-- The only sh -c strings built from runtime values (a path, a mime type);
+-- selection.luau runs one constant string. --no-newline stops wl-paste
 -- from adding a newline of its own; the selection is stored verbatim. exec
 -- keeps the host's process-group kill pointed at wl-paste itself.
 function M.pasteToFileCmd(kind, mime, path)
