@@ -57,6 +57,11 @@ T.test("grid: a card shows its title, or a muted Untitled, and a three line prev
   T.eq(untitled.props.color, "on_surface_variant")
 end)
 
+T.test("grid: the line breaks of a body do not reach the preview", function()
+  local _, _, pnl = boot({ card(A, { body = "a\nb\nc\n\nd\ne" }) })
+  T.eq(pnl:find("card:" .. A).children[1].children[2].props.text, "a b c d e")
+end)
+
 T.test("grid: the card colour is the preset over the surface", function()
   local _, _, pnl = boot({ card(A, { color = "pink" }) })
   T.eq(pnl:find("drop:" .. A).props.fill, "surface_container")

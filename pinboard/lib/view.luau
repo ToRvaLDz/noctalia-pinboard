@@ -32,6 +32,14 @@ function M.preview(text)
   return shown
 end
 
+-- The preview as one paragraph, for a box of a fixed height: the host's maxLines
+-- counts the lines of each paragraph (pango_layout_set_height), so a text with
+-- line breaks would draw more lines than that and leave the box.
+function M.flatPreview(text)
+  local flat = M.preview(text):gsub("\u{2029}", "\n"):gsub("%s*[\r\n]%s*", " ")
+  return flat
+end
+
 local function trim(s)
   local r = s:gsub("^%s+", "")
   r = r:gsub("%s+$", "")

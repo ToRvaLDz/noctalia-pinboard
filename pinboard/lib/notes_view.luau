@@ -180,7 +180,7 @@ local function summaryColumn(kit, note, h)
     height = 18,
   })
   local previewLabel = ui.label({
-    text = kit.view.preview(note.preview),
+    text = kit.view.flatPreview(note.preview),
     fontSize = 12,
     color = "on_surface/0.85",
     maxLines = 3,
