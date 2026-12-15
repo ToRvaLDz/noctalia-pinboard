@@ -190,9 +190,12 @@ T.test("with the counter on the text is empty at 0 and while nothing was publish
   fresh:drain()
   T.eq(lone.shown.text, "", "no count key yet")
   lone.nc.state.set(COUNT_KEY, "x")
+  fresh:drain()
+  T.eq(lone.shown.text, "", "a value that is not a number is ignored")
+  T.eq(fresh:takeViolations(), {})
   lone.nc.state.set(COUNT_KEY, 4)
   fresh:drain()
-  T.eq(lone.shown.text, "4", "a value that is not a number is ignored")
+  T.eq(lone.shown.text, "4")
 end)
 
 T.test("with the counter on the widget reads the count key and never the snapshot", function()
