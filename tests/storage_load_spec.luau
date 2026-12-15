@@ -314,6 +314,36 @@ T.test("a migration that drops a bad image record keeps its image", function()
   T.eq({ F.storedIds(nc), nc.fs[KEPT] }, { { A }, "png" })
 end)
 
+-- One failed stat: fileExists answers false although the file is there.
+local function blind(nc, name)
+  local real = nc.fileExists
+  nc.fileExists = function(path)
+    return path ~= D .. "/" .. name and real(path)
+  end
+  return function()
+    nc.fileExists = real
+  end
+end
+
+T.test("a pins.json that fileExists does not see is read, not taken for a missing one", function()
+  for _, store in ipairs({ F.legacy, F.current }) do
+    local nc = store({ F.text(A, "alpha"), F.image(E) })
+    blind(nc, "pins.json")
+    F.create(F.start(nc), C, "charlie")
+    T.eq({ F.storedIds(nc), nc.fs[IMG], nc.notes }, { { C, A, E }, "png", {} })
+  end
+end)
+
+T.test("a pins.json that cannot be read nor proven missing blocks the store", function()
+  local nc = F.current({ F.text(A, "alpha") })
+  local before = nc.fs[INDEX]
+  blind(nc, "pins.json")
+  nc.failOn("read", "pins.json")
+  nc.failOn("rename", "pins.json")
+  local p = F.start(nc)
+  T.eq({ p.st.blocked, nc.fs[INDEX], F.keys(nc) }, { true, before, { "notify.store_unreadable" } })
+end)
+
 -- The texts of pins.json.v1 ---------------------------------------------------------
 
 local V1_KEPT = D .. "/recovered/pins.json.v1"
@@ -390,6 +420,25 @@ for how, damage in pairs(LOST) do
     T.eq(nc.fs[V1_KEPT .. "-4"], nil, "the same bytes are kept once")
   end)
 end
+
+T.test("a pins.json.v1 that fileExists does not see is compared and copied all the same", function()
+  local nc, bytes = halfMigrated()
+  blind(nc, "pins.json.v1")
+  F.start(nc)
+  T.eq(F.texts(nc)[B], "bravo", "written again from pins.json.v1")
+  nc.fs[INDEX], nc.fs[file(B)], nc.fs[V1] = "{", nil, bytes
+  F.create(F.start(nc), E, "echo")
+  T.eq(nc.fs[V1_KEPT], bytes)
+end)
+
+T.test("an earlier copy of pins.json.v1 that cannot be read is not replaced", function()
+  local nc = halfMigrated()
+  nc.fs[V1_KEPT], nc.fs[INDEX] = "an earlier one", "{"
+  blind(nc, "recovered/pins.json.v1")
+  nc.failOn("read", "recovered/")
+  F.create(F.start(nc), E, "echo")
+  T.eq({ nc.fs[V1_KEPT], nc.fs[INDEX] }, { "an earlier one", "{" })
+end)
 
 T.test("a record that is bad while the store still is version 1 keeps the original bytes", function()
   local nc = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })

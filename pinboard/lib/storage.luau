@@ -156,7 +156,7 @@ end
 -- an earlier copy with other bytes.
 function M:keepLegacyCopy()
   local nc = self.deps.nc
-  if not nc.fileExists(self:path(M.LEGACY_COPY)) then
+  if self:isMissing(M.LEGACY_COPY) then
     return true
   end
   local bytes = nc.readFile(self:path(M.LEGACY_COPY))
@@ -167,9 +167,10 @@ function M:keepLegacyCopy()
   end
   local base = RECOVERED_DIR .. "/" .. M.LEGACY_COPY
   local rel, n = base, 1
-  while nc.fileExists(self:path(rel)) do
-    if nc.readFile(self:path(rel)) == bytes then
-      return true
+  while not self:isMissing(rel) do
+    local earlier = nc.readFile(self:path(rel))
+    if earlier == nil or earlier == bytes then
+      return earlier ~= nil -- one that cannot be read is tried again at the next save
     end
     n += 1
     rel = base .. "-" .. n

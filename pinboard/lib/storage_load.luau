@@ -32,7 +32,7 @@ function M.begin(st, s)
   if not M.ensureDirs(st) then
     return M.unreadable(st, s, "data dir")
   end
-  if not st.deps.nc.fileExists(st:path(st.INDEX)) then
+  if st:isMissing(st.INDEX) then
     st.skipOrphans, st.unlisted = true, true
     return M.next(st, s, M.listFolders)
   end
@@ -172,7 +172,7 @@ end
 -- the original is written again. Only pins of the index are looked at: the text
 -- of a Fissato deleted since the migration does not come back.
 function M.checkLegacy(st, s)
-  if s.original ~= nil or not st.deps.nc.fileExists(st:path(st.LEGACY_COPY)) then
+  if s.original ~= nil or st:isMissing(st.LEGACY_COPY) then
     return M.adoptOrphans(st, s)
   end
   st:read(s.ctx, st.LEGACY_COPY, function(contents)
@@ -298,17 +298,17 @@ function M.settle(st, s)
 end
 
 -- Drops the pins whose file is neither in its folder nor in trash/. Both
--- listings must say so, and a look at the file itst. Returns true when a text
+-- listings must say so, and a look at the file itself. Returns true when a text
 -- went.
 function M.dropLost(st, s)
-  local nc, pins = st.deps.nc, st.deps.pins
+  local pins = st.deps.pins
   local kept, lost = {}, false
   for _, pin in ipairs(s.list) do
     local file = pins.payload(pin)
     local there = s.names[file.dir]
     local safe = there == nil or there[file.name] or s.held[file.name] or s.names.trash == nil
     safe = safe or (pin.kind == "text" and s.holdTexts)
-    if safe or nc.fileExists(st:path(file.rel)) or nc.fileExists(st:path(file.staged)) then
+    if safe or not st:isMissing(file.rel) or not st:isMissing(file.staged) then
       table.insert(kept, pin)
     else
       st.deps.log("pin " .. pin.id .. " dropped: its file is gone")
