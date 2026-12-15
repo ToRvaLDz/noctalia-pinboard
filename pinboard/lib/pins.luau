@@ -1,10 +1,20 @@
 --!nonstrict
--- Pure pins model: ordering, dedup, strict codec, reconcile, ids, commands.
+-- Pure pins model: ordering, dedup, strict codec, payload files, ids, commands.
 -- No host access and no requires: everything arrives as arguments.
+--
+-- A pin is its record in the index (pins.json, version 2), the same table in
+-- memory and in the snapshot:
+--   text   { id, kind = "text", created, size, preview }, the exact bytes are in
+--          texts/<id>.txt and never change after its creation
+--   image  { id, kind = "image", created, size, file, mime, sha256 }
+-- Version 1 had the whole text in the record and no text files.
 local M = {}
 
-M.VERSION = 1
+M.VERSION = 2
+M.LEGACY_VERSION = 1
 M.IMAGES_DIR = "images"
+M.TEXTS_DIR = "texts"
+M.TRASH_DIR = "trash"
 -- Allow-list of image extensions and the mime each one stands for.
 M.EXT_MIME = { png = "image/png", jpg = "image/jpeg", webp = "image/webp", gif = "image/gif" }
 
@@ -65,6 +75,26 @@ function M.imageFile(id, ext)
   return M.IMAGES_DIR .. "/" .. id .. "." .. ext
 end
 
+-- The file of a pin, for both kinds: dir and name, rel under the data dir, and
+-- staged, where a delete keeps it for the Undo.
+function M.payload(pin)
+  local dir, name = M.TEXTS_DIR, pin.id .. ".txt"
+  if pin.kind == "image" then
+    dir, name = M.IMAGES_DIR, pin.file:match("[^/]+$")
+  end
+  return { dir = dir, name = name, rel = dir .. "/" .. name, staged = M.TRASH_DIR .. "/" .. name }
+end
+
+-- preview: the summary of `text` (view.summaryPreview).
+function M.textRecord(id, created, text, preview)
+  return { id = id, kind = "text", created = created, size = #text, preview = preview }
+end
+
+-- The clock an id was made with, in ms.
+function M.createdOf(id)
+  return tonumber(id:match("^%x+"), 16)
+end
+
 local function copy(list)
   local out = {}
   for i, pin in ipairs(list) do
@@ -97,14 +127,16 @@ function M.indexOf(list, id)
   return nil
 end
 
--- Text dedup is exact string equality.
-function M.findText(list, text)
-  for i, pin in ipairs(list) do
-    if pin.kind == "text" and pin.text == text then
-      return i
+-- The text pins that can hold a text of this size and summary. Dedup is exact
+-- equality of the bytes, so the caller still compares each one's file.
+function M.candidates(list, size, preview)
+  local out = {}
+  for _, pin in ipairs(list) do
+    if pin.kind == "text" and pin.size == size and pin.preview == preview then
+      table.insert(out, pin)
     end
   end
-  return nil
+  return out
 end
 
 function M.findSha(list, sha)
@@ -219,7 +251,22 @@ local function isHex64(s)
   return type(s) == "string" and #s == 64 and s:find("^[0-9a-f]+$") ~= nil
 end
 
+local function isSize(n)
+  return type(n) == "number" and n >= 0 and n == math.floor(n) and n < math.huge
+end
+
 local function decodeText(rec)
+  if type(rec.created) ~= "number" or not isSize(rec.size) then
+    return nil
+  end
+  if type(rec.preview) ~= "string" or utf8.len(rec.preview) == nil then
+    return nil
+  end
+  return { id = rec.id, kind = "text", created = rec.created, size = rec.size, preview = rec.preview }
+end
+
+-- A version 1 text record keeps its text: the migration writes it to a file.
+local function decodeLegacyText(rec)
   if type(rec.text) ~= "string" or type(rec.created) ~= "number" then
     return nil
   end
@@ -237,7 +284,7 @@ local function decodeImage(rec)
   if M.imageFile(rec.id, ext) ~= rec.file or rec.mime ~= M.EXT_MIME[ext] then
     return nil
   end
-  if not isHex64(rec.sha256) or type(rec.size) ~= "number" or rec.size < 0 or rec.size ~= math.floor(rec.size) then
+  if not isHex64(rec.sha256) or not isSize(rec.size) then
     return nil
   end
   return {
@@ -253,12 +300,12 @@ end
 
 -- Strict single-record decode: nil for anything off-schema. Paths are never
 -- trusted: an image file must be exactly the canonical name for its id.
-local function decodeRecord(rec)
+local function decodeRecord(rec, readText)
   if type(rec) ~= "table" or not M.isValidId(rec.id) then
     return nil
   end
   if rec.kind == "text" then
-    return decodeText(rec)
+    return readText(rec)
   elseif rec.kind == "image" then
     return decodeImage(rec)
   end
@@ -275,8 +322,8 @@ end
 
 -- Returns (validList, invalidCount), or (nil, reason) when the whole document
 -- is unusable (wrong version, pins not a list).
-function M.decode(data)
-  if type(data) ~= "table" or data.version ~= M.VERSION then
+local function decodeStore(data, version, readText)
+  if type(data) ~= "table" or data.version ~= version then
     return nil, "version"
   end
   if type(data.pins) ~= "table" or not isList(data.pins) then
@@ -284,7 +331,7 @@ function M.decode(data)
   end
   local out, seen, invalid = {}, {}, 0
   for _, rec in ipairs(data.pins) do
-    local pin = decodeRecord(rec)
+    local pin = decodeRecord(rec, readText)
     if pin == nil or seen[pin.id] then
       invalid += 1
     else
@@ -295,42 +342,25 @@ function M.decode(data)
   return out, invalid
 end
 
+function M.decode(data)
+  return decodeStore(data, M.VERSION, decodeText)
+end
+
+function M.decodeLegacy(data)
+  return decodeStore(data, M.LEGACY_VERSION, decodeLegacyText)
+end
+
 function M.encode(list)
   return { version = M.VERSION, pins = copy(list) }
 end
 
-local function baseName(file)
-  return file:match("[^/]+$")
-end
-
-local function nameSet(names)
-  local set = {}
-  for _, n in ipairs(names) do
-    set[n] = true
-  end
-  return set
-end
-
--- Drops image pins whose file is not in `imageNames`. Returns (list, removed).
-function M.reconcile(list, imageNames)
-  local present = nameSet(imageNames)
-  local out, removed = {}, 0
-  for _, pin in ipairs(list) do
-    if pin.kind == "image" and not present[baseName(pin.file)] then
-      removed += 1
-    else
-      table.insert(out, pin)
-    end
-  end
-  return out, removed
-end
-
 -- Names in images/ that no pin references (dotfiles such as .incoming-* too).
+-- Only images: an orphan in texts/ is a text to adopt, see orphanTexts.
 function M.orphans(list, imageNames)
   local referenced = {}
   for _, pin in ipairs(list) do
     if pin.kind == "image" then
-      referenced[baseName(pin.file)] = true
+      referenced[M.payload(pin).name] = true
     end
   end
   local out = {}
@@ -342,17 +372,31 @@ function M.orphans(list, imageNames)
   return out
 end
 
--- Staged images in trash/ whose pin is still listed: a delete that never
--- reached its commit point (pins.json) and must be undone.
-function M.restorable(list, trashNames)
-  local staged = nameSet(trashNames)
+-- The ids of the files in texts/ that no pin references, newest first. Any
+-- other name is ignored.
+function M.orphanTexts(list, textNames)
+  local listed = M.takenSet(list, {})
   local out = {}
-  for _, pin in ipairs(list) do
-    if pin.kind == "image" and staged[baseName(pin.file)] then
-      table.insert(out, baseName(pin.file))
+  for _, name in ipairs(textNames) do
+    local id = name:match("^(.+)%.txt$")
+    if id ~= nil and M.isValidId(id) and not listed[id] then
+      table.insert(out, id)
     end
   end
+  table.sort(out, function(a, b)
+    local x, y = M.createdOf(a), M.createdOf(b)
+    if x ~= y then
+      return x > y
+    end
+    return a > b
+  end)
   return out
+end
+
+-- A text whose rename never came: "<id>.txt.tmp" in texts/.
+function M.isStaleTextTmp(name)
+  local id = name:match("^(.+)%.txt%.tmp$")
+  return id ~= nil and M.isValidId(id)
 end
 
 -- Splits an IPC payload "<id> [arg]" into a trimmed id and arg (nil without one).

@@ -136,7 +136,7 @@ T.test("click pin-current sends a pin command with seq 1 from the panel, and the
   T.eq(pnl.nc.state.get(CMD_KEY), nil, "a click is only enqueued")
   h:drain()
   T.eq(pnl.nc.state.get(CMD_KEY), { action = "pin", seq = 1, src = "panel" })
-  T.eq(h:snapshot().pins[1].text, "clip text")
+  T.eq(h:storedTexts()[1], "clip text")
   T.eq(#rowIds(pnl), 1, "the panel re-rendered the new pin")
   T.eq(h:storedIds(), { h:snapshot().pins[1].id })
   T.eq(svc.pending, 0)

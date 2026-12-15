@@ -49,14 +49,6 @@ local function stored(h, svc)
   return list
 end
 
-local function texts(list)
-  local out = {}
-  for i, pin in ipairs(list) do
-    out[i] = pin.text
-  end
-  return out
-end
-
 local function bodies(h)
   local out = {}
   for i, note in ipairs(h.notes) do
@@ -73,14 +65,14 @@ for _, route in ipairs(ROUTE_NAMES) do
     h:setHistory({ { id = "e1", text = "from history\nline 2" }, { id = "e2", text = "second" } })
     send(h, svc, "pin-history", "e1")
     local list = stored(h, svc)
-    T.eq(texts(list), { "from history\nline 2", "older" })
+    T.eq(h:storedTexts(), { "from history\nline 2", "older" })
     local first = list[1].id
     T.truthy(first ~= "e1" and pins.isValidId(first), "the Fissato has its own id")
     send(h, svc, "pin-history", "e2")
-    T.eq(texts(stored(h, svc)), { "second", "from history\nline 2", "older" })
+    T.eq(h:storedTexts(), { "second", "from history\nline 2", "older" })
     send(h, svc, "pin-history", "e1")
     local again = stored(h, svc)
-    T.eq(texts(again), { "from history\nline 2", "second", "older" })
+    T.eq(h:storedTexts(), { "from history\nline 2", "second", "older" })
     T.eq(again[1].id, first, "the same Fissato, not a copy")
     T.eq(#h.notes, 0, "no success notification")
   end)
@@ -92,7 +84,7 @@ for _, route in ipairs(ROUTE_NAMES) do
     h:setHistory({})
     h:reload("service")
     h:drain()
-    T.eq(texts(stored(h, svc)), { "keep me" })
+    T.eq(h:storedTexts(), { "keep me" })
   end)
 
   T.test(route .. ": with both API functions missing it notifies once, changes nothing and the queue goes on", function()
@@ -117,7 +109,7 @@ for _, route in ipairs(ROUTE_NAMES) do
     T.eq(h.notes[1].kind, "error")
     T.truthy(before ~= h:file(pinsPath(h)), "the delete behind it ran")
     T.eq(h:storedIds(), { B })
-    T.eq(texts(stored(h, svc)), { "b" })
+    T.eq(h:storedTexts(), { "b" })
   end)
 
   T.test(route .. ": unavailable leaves pins.json as it was", function()

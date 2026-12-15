@@ -4,6 +4,8 @@ local fakeNc = require("./fake_nc")
 local pins = require("../pinboard/lib/pins")
 local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
+local clip = require("../pinboard/lib/clipboard")
+local view = require("../pinboard/lib/view")
 
 local D = "/d"
 local A = "19b1bebd900-0000000a"
@@ -11,8 +13,9 @@ local B = "19b1bebd901-0000000b"
 local C = "19b1bebd902-0000000c"
 local SHA = string.rep("ab", 32)
 
+-- The record of a short text whose summary is the text itself.
 local function text(id, s)
-  return { id = id, kind = "text", text = s, created = 1 }
+  return { id = id, kind = "text", size = #s, preview = s, created = 1 }
 end
 
 local function image(id, ext)
@@ -27,8 +30,13 @@ local function image(id, ext)
   }
 end
 
+local function putText(nc, pin)
+  nc.fs[D .. "/texts/" .. pin.id .. ".txt"] = pin.preview
+end
+
 -- A fresh fake host plus a storage over it; `store` is the pins.json content
--- of a previous run (a pin list or a raw string) or nil.
+-- of a previous run (a pin list, whose text files are written too, or a raw
+-- string) or nil.
 local function setup(store)
   local nc = fakeNc.new()
   nc.dirs[D] = true
@@ -36,10 +44,15 @@ local function setup(store)
   nc.dirs[D .. "/trash"] = true
   if type(store) == "table" then
     nc.fs[D .. "/pins.json"] = nc.json.encode(pins.encode(store))
+    for _, pin in ipairs(store) do
+      if pin.kind == "text" then
+        putText(nc, pin)
+      end
+    end
   elseif type(store) == "string" then
     nc.fs[D .. "/pins.json"] = store
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
   return nc, st
 end
 
@@ -310,7 +323,8 @@ local BACKUP = D .. "/pins.json.corrupt-1765700000000"
 local function partlyInvalid(nc)
   local bad = image(B, "png")
   bad.file = "../../x.png"
-  return nc.json.encode({ version = 1, pins = { text(A, "ok"), bad } })
+  putText(nc, text(A, "ok"))
+  return nc.json.encode({ version = 2, pins = { text(A, "ok"), bad } })
 end
 
 T.test("a fully corrupt store is copied, kept in place and loaded empty", function()
@@ -327,7 +341,7 @@ T.test("a fully corrupt store is copied, kept in place and loaded empty", functi
 end)
 
 T.test("a wrong version is treated as fully corrupt", function()
-  local raw = '{"version":2,"pins":[]}'
+  local raw = '{"version":3,"pins":[]}'
   local nc, st = setup(raw)
   T.truthy(runLoad(st, nc))
   T.eq({ nc.fs[BACKUP], nc.fs[D .. "/pins.json"], #st.list }, { raw, raw, 0 })
@@ -354,7 +368,7 @@ T.test("a partly invalid store whose save fails leaves pins.json byte-identical"
   T.eq(nc.fs[D .. "/pins.json"], raw)
   T.eq({ ids(st.list), st.dirty, st.skipOrphans }, { { A }, true, true })
   -- a restart finds the original again and repeats the same policy
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
   T.truthy(runLoad(again, nc))
   T.eq(ids(again.list), { A })
 end)
@@ -366,7 +380,7 @@ T.test("a failing backup copy holds back saves until it can be written", functio
   nc.failOn("write", "corrupt")
   T.truthy(runLoad(st, nc))
   T.eq(nc.fs[D .. "/pins.json"], raw)
-  T.eq({ ids(st.list), st.dirty, st.skipOrphans, st.pendingBackup ~= nil }, { { A }, true, true, true })
+  T.eq({ ids(st.list), st.dirty, st.skipOrphans, #st.pendingBackups }, { { A }, true, true, 1 })
   -- the backup still fails: nothing is saved and memory stays as it was
   T.falsy(st:commit({ text(C, "c") }))
   T.eq(ids(st.list), { A })
@@ -377,19 +391,19 @@ T.test("a failing backup copy holds back saves until it can be written", functio
   T.truthy(st:commit({ text(C, "c") }))
   T.eq(nc.fs[BACKUP], raw)
   T.eq(ids(stored(nc)), { C })
-  T.eq({ st.pendingBackup, st.dirty }, { nil, false })
+  T.eq({ #st.pendingBackups, st.dirty }, { 0, false })
 end)
 
 local function trashNames(nc)
   return nc.names(D .. "/trash")
 end
 
-T.test("deleting a text pin stages its json and commits pins.json", function()
+T.test("deleting a text pin stages its file and commits pins.json", function()
   local nc, st = setup({ text(A, "a"), text(B, "b") })
   runLoad(st, nc)
   T.eq(st:deletePin(A), "deleted")
-  T.eq({ ids(st.list), ids(stored(nc)), trashNames(nc), st.trashIds }, { { B }, { B }, { A .. ".json" }, { [A] = true } })
-  T.eq(nc.json.decode(nc.fs[D .. "/trash/" .. A .. ".json"]).text, "a")
+  T.eq({ ids(st.list), ids(stored(nc)), trashNames(nc), st.trashIds }, { { B }, { B }, { A .. ".txt" }, { [A] = true } })
+  T.eq({ nc.names(D .. "/texts"), nc.fs[D .. "/trash/" .. A .. ".txt"] }, { { B .. ".txt" }, "a" })
 end)
 
 T.test("deleting an image pin also stages its file in trash/", function()
@@ -397,7 +411,7 @@ T.test("deleting an image pin also stages its file in trash/", function()
   put(nc, "images/" .. B .. ".png", "img")
   runLoad(st, nc)
   T.eq(st:deletePin(B), "deleted")
-  T.eq(trashNames(nc), { B .. ".json", B .. ".png" })
+  T.eq(trashNames(nc), { B .. ".png" })
   T.eq(nc.names(D .. "/images"), {})
   T.eq(nc.fs[D .. "/trash/" .. B .. ".png"], "img")
   T.eq(ids(stored(nc)), { A })
@@ -691,6 +705,7 @@ T.test("a restore that finds the text pinned again drops the slot of the deleted
   local nc, st = setup(four())
   runLoad(st, nc)
   st:deletePin(B)
+  putText(nc, text(N, "b"))
   st:commit(pins.prepend(st.list, text(N, "b")))
   T.eq(restore(st, B), "duplicate")
   T.eq(ids(st.order), { N, A, C, D4 })
@@ -711,6 +726,7 @@ T.test("restorePin discards the entry when the same text was pinned again", func
   local nc, st = setup({ text(A, "a"), text(B, "b") })
   runLoad(st, nc)
   st:deletePin(B)
+  putText(nc, text(C, "b"))
   st:commit(pins.prepend(st.list, text(C, "b")))
   T.eq(restore(st, B), "duplicate")
   T.eq({ ids(st.list), ids(stored(nc)) }, { { C, A }, { C, A } })
@@ -735,6 +751,7 @@ T.test("restorePin still discards when the staged files cannot be removed", func
   local nc, st = setup({ text(A, "a") })
   runLoad(st, nc)
   st:deletePin(A)
+  putText(nc, text(C, "a"))
   st:commit({ text(C, "a") })
   nc.failOn("remove", "trash/")
   T.eq(restore(st, A), "duplicate")
@@ -750,7 +767,7 @@ T.test("restorePin fails and keeps the entry when the image cannot move back", f
   T.eq(restore(st, B), "failed")
   T.eq(nc.notes[#nc.notes], { key = "notify.restore_failed", subst = nil, err = true })
   T.eq({ ids(st.list), ids(stored(nc)) }, { { A }, { A } })
-  T.eq({ trashNames(nc), st.trashIds, st.trashed[B] ~= nil }, { { B .. ".json", B .. ".png" }, { [B] = true }, true })
+  T.eq({ trashNames(nc), st.trashIds, st.trashed[B] ~= nil }, { { B .. ".png" }, { [B] = true }, true })
   nc.clearFailures()
   T.eq(restore(st, B), "restored")
   T.eq(ids(st.list), { A, B })
@@ -764,7 +781,7 @@ T.test("restorePin rolls the image back to trash/ when the save fails", function
   nc.failOn("write", "pins.json.tmp")
   T.eq(restore(st, B), "failed")
   T.eq(nc.notes[#nc.notes], { key = "notify.restore_failed", subst = nil, err = true })
-  T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { A }, {}, { B .. ".json", B .. ".png" } })
+  T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { A }, {}, { B .. ".png" } })
   T.eq({ st.trashIds, st.trashed[B] ~= nil }, { { [B] = true }, true })
   nc.clearFailures()
   T.eq(restore(st, B), "restored")
@@ -778,7 +795,7 @@ T.test("restorePin keeps a text entry when the save fails", function()
   nc.failOn("write", "pins.json.tmp")
   T.eq(restore(st, A), "failed")
   T.eq(nc.notes[#nc.notes].key, "notify.restore_failed")
-  T.eq({ ids(st.list), trashNames(nc), st.trashed[A] ~= nil }, { { B }, { A .. ".json" }, true })
+  T.eq({ ids(st.list), trashNames(nc), st.trashed[A] ~= nil }, { { B }, { A .. ".txt" }, true })
 end)
 
 T.test("restorePin logs a rollback that cannot move the image back and retries safely", function()
@@ -805,7 +822,7 @@ T.test("deleting an unknown id reports missing and changes nothing", function()
   T.eq({ ids(st.list), trashNames(nc), st.trashIds }, { { A }, {}, {} })
 end)
 
-T.test("a failed pins.json save rolls the image and json back", function()
+T.test("a failed pins.json save rolls the image back", function()
   local nc, st = setup({ image(B, "png") })
   put(nc, "images/" .. B .. ".png", "img")
   runLoad(st, nc)
@@ -817,22 +834,21 @@ T.test("a failed pins.json save rolls the image and json back", function()
   T.eq(nc.notes[#nc.notes].key, "notify.delete_failed")
 end)
 
-T.test("a failed json write leaves everything as it was", function()
-  local nc, st = setup({ image(B, "png") })
-  put(nc, "images/" .. B .. ".png", "img")
+T.test("a text whose file is gone cannot be deleted, and its record stays", function()
+  local nc, st = setup({ text(A, "a") })
   runLoad(st, nc)
-  nc.failOn("write", "trash/")
-  T.eq(st:deletePin(B), "failed")
-  T.eq({ nc.names(D .. "/images"), trashNames(nc), st.trashIds, ids(st.list) }, { { B .. ".png" }, {}, {}, { B } })
+  nc.fs[D .. "/texts/" .. A .. ".txt"] = nil
+  T.eq(st:deletePin(A), "failed")
+  T.eq({ ids(st.list), ids(stored(nc)), trashNames(nc), st.trashIds }, { { A }, { A }, {}, {} })
 end)
 
-T.test("a failed image staging removes the staged json", function()
+T.test("a failed staging leaves everything as it was", function()
   local nc, st = setup({ image(B, "png") })
   put(nc, "images/" .. B .. ".png", "img")
   runLoad(st, nc)
   nc.failOn("rename", ".png")
   T.eq(st:deletePin(B), "failed")
-  T.eq({ nc.names(D .. "/images"), trashNames(nc), st.trashIds }, { { B .. ".png" }, {}, {} })
+  T.eq({ nc.names(D .. "/images"), trashNames(nc), st.trashIds, ids(st.list) }, { { B .. ".png" }, {}, {}, { B } })
 end)
 
 T.test("a rollback whose rename back fails keeps the id and recovers at the next start", function()
@@ -845,28 +861,27 @@ T.test("a rollback whose rename back fails keeps the id and recovers at the next
   T.eq(st:deletePin(B), "failed")
   T.eq({ st.trashIds, ids(st.list), nc.fs[D .. "/pins.json"], st.blocked }, { { [B] = true }, { B }, before, false })
   T.eq(nc.notes[#nc.notes].key, "notify.delete_failed")
-  T.eq(trashNames(nc), { B .. ".json", B .. ".png" })
+  T.eq(trashNames(nc), { B .. ".png" })
   -- restart: the image goes back before the purge
   nc.clearFailures()
-  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
+  local again = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
   runLoad(again, nc)
   T.eq({ ids(again.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
 end)
 
-T.test("a damaged load keeps staged trash images but purges the staged json", function()
+T.test("a damaged load purges nothing from trash/", function()
   local nc, st = setup("{")
   put(nc, "trash/" .. B .. ".png", "img")
-  put(nc, "trash/" .. B .. ".json")
-  put(nc, "trash/junk.jpg", "img")
+  put(nc, "trash/" .. A .. ".txt", "a")
   runLoad(st, nc)
-  T.eq(trashNames(nc), { B .. ".png", "junk.jpg" })
+  T.eq(trashNames(nc), { A .. ".txt", B .. ".png" })
+  T.eq(st.list, {}, "a payload in trash/ is never adopted")
 end)
 
-T.test("a partly invalid load keeps staged trash images too", function()
+T.test("a partly invalid load purges nothing from trash/ either", function()
   local nc, st = setup()
   put(nc, "pins.json", partlyInvalid(nc))
   put(nc, "trash/" .. C .. ".png", "img")
-  put(nc, "trash/" .. C .. ".json")
   runLoad(st, nc)
   T.eq(trashNames(nc), { C .. ".png" })
 end)
@@ -878,7 +893,7 @@ T.test("a repeated delete after a failed rollback keeps the id reserved", functi
   nc.failOn("write", "pins.json.tmp")
   nc.failOn("rename", ".png", 1) -- the first delete stages, its rename back fails
   T.eq(st:deletePin(B), "failed")
-  T.eq(trashNames(nc), { B .. ".json", B .. ".png" })
+  T.eq(trashNames(nc), { B .. ".png" })
   -- second attempt: the image is not in images/ any more, staging fails
   T.eq(st:deletePin(B), "failed")
   T.eq(st.trashIds, { [B] = true })
@@ -886,14 +901,16 @@ T.test("a repeated delete after a failed rollback keeps the id reserved", functi
   T.truthy(pins.takenSet(st.list, st.trashIds)[B])
 end)
 
-T.test("recovery (a): only the json is staged and the pin is listed", function()
+T.test("recovery (a): a listed text staged in trash/ goes back", function()
   local nc, st = setup({ text(A, "a") })
-  put(nc, "trash/" .. A .. ".json")
+  nc.fs[D .. "/trash/" .. A .. ".txt"] = nc.fs[D .. "/texts/" .. A .. ".txt"]
+  nc.fs[D .. "/texts/" .. A .. ".txt"] = nil
   runLoad(st, nc)
-  T.eq({ ids(st.list), trashNames(nc) }, { { A }, {} })
+  T.eq({ ids(st.list), nc.names(D .. "/texts"), trashNames(nc) }, { { A }, { A .. ".txt" }, {} })
+  T.eq({ nc.fs[D .. "/texts/" .. A .. ".txt"], nc.notes }, { "a", {} })
 end)
 
-T.test("recovery (b): only the image is staged and the pin is listed", function()
+T.test("recovery (b): a listed image staged in trash/ goes back", function()
   local nc, st = setup({ image(B, "png") })
   put(nc, "trash/" .. B .. ".png", "img")
   runLoad(st, nc)
@@ -901,18 +918,19 @@ T.test("recovery (b): only the image is staged and the pin is listed", function(
   T.eq(nc.fs[D .. "/images/" .. B .. ".png"], "img")
 end)
 
-T.test("recovery (c): both are staged and the pin is listed", function()
-  local nc, st = setup({ image(B, "png") })
-  put(nc, "trash/" .. B .. ".png", "img")
-  put(nc, "trash/" .. B .. ".json")
+T.test("recovery (c): a listed pin whose file is in both places loses the trash copy only", function()
+  local nc, st = setup({ text(A, "a") })
+  put(nc, "trash/" .. A .. ".txt", "a")
   runLoad(st, nc)
-  T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
+  T.eq({ ids(st.list), nc.fs[D .. "/texts/" .. A .. ".txt"], trashNames(nc) }, { { A }, "a", {} })
+  T.eq(nc.logs, {})
 end)
 
-T.test("recovery (d): both are staged and the pin is gone", function()
+T.test("recovery (d): what is staged without a pin is purged, with the records of version 1", function()
   local nc, st = setup({ text(A, "a") })
   put(nc, "trash/" .. B .. ".png", "img")
-  put(nc, "trash/" .. B .. ".json")
+  put(nc, "trash/" .. C .. ".json")
+  put(nc, "trash/" .. C .. ".txt")
   runLoad(st, nc)
   T.eq({ ids(st.list), nc.names(D .. "/images"), trashNames(nc) }, { { A }, {}, {} })
 end)

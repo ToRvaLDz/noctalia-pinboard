@@ -23,6 +23,8 @@ function M.new()
     rules = {},
     runner = nil, -- function(cmd, nc, timeoutMs) -> result | false | "hold" | nil
     held = nil, -- callback kept by a "hold" run
+    mutations = 0, -- writes, renames, removes and mkdirs so far
+    crashAt = nil, -- see crashAfter
   }
 
   -- Failure injection: ops are read, write, rename, remove, info, list, mkdir.
@@ -44,6 +46,30 @@ function M.new()
       end
     end
     return false
+  end
+
+  -- The process dies at the k-th write, rename, remove or mkdir from now: that
+  -- call completes, then it and every later one raise. revive() is the next
+  -- process, or the same one after a kill by the host.
+  function nc.crashAfter(k)
+    nc.mutations, nc.crashAt = 0, k
+  end
+  function nc.revive()
+    nc.crashAt = nil
+  end
+  local function dying(op)
+    return function(...)
+      local dead = nc.crashAt ~= nil and nc.mutations >= nc.crashAt
+      if dead then
+        error("crashed")
+      end
+      nc.mutations += 1
+      local ok, err = op(...)
+      if nc.mutations == nc.crashAt then
+        error("crashed")
+      end
+      return ok, err
+    end
   end
 
   function nc.readFile(path)
@@ -107,6 +133,10 @@ function M.new()
     end
     nc.dirs[path] = true
     return true, nil
+  end
+
+  for _, op in ipairs({ "writeFile", "renameFile", "removeFile", "mkdirAll" }) do
+    nc[op] = dying(nc[op])
   end
 
   nc.json = { encode = json.encode, decode = json.decode }

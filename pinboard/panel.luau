@@ -187,12 +187,11 @@ pinEntry = function(id)
 end
 
 -- Did the Servizio pin it? A pin that succeeds publishes once and leaves its
--- text on top, whole (a new Fissato, or the same text moved up or already
+-- text on top (a new Fissato, or the same text moved up or already
 -- there), and a failed one publishes nothing, so the first snapshot after the
 -- command whose top Fissato is a text of the entry's size is that pin. Another
 -- change can publish first (a delete, a move): it is not taken for the pin
--- unless its top Fissato is a text of the same size. A snapshot without the
--- text (nothing in it says what the top is) falls back to the revision alone.
+-- unless its top Fissato is a text of the same size.
 local function pinSeen(pending)
   if snapshotRev() <= pending.rev then
     return false
@@ -201,7 +200,7 @@ local function pinSeen(pending)
   if top == nil or top.kind ~= "text" then
     return false
   end
-  return type(top.text) ~= "string" or #top.text == pending.size
+  return top.size == pending.size
 end
 
 -- A snapshot after the command, with the pinned text on top, means it worked.
@@ -441,7 +440,7 @@ end
 -- What a row shows: the thumbnail of an image, the two-line preview of a text.
 local function rowContent(pin)
   if pin.kind ~= "image" then
-    return ui.label({ text = view.flatPreview(pin.text), fontSize = 13, maxLines = 2, flexGrow = 1 })
+    return ui.label({ text = pin.preview, fontSize = 13, maxLines = 2, flexGrow = 1 })
   end
   local path = imagePath(pin)
   if path == nil then

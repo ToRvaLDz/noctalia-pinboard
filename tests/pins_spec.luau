@@ -3,6 +3,11 @@ local T = require("./assert")
 local pins = require("../pinboard/lib/pins")
 
 local function text(id, s)
+  return { id = id, kind = "text", created = 1, size = #s, preview = s }
+end
+
+-- A version 1 record.
+local function legacyText(id, s)
   return { id = id, kind = "text", text = s, created = 1 }
 end
 
@@ -17,10 +22,31 @@ T.test("prepend puts the new pin first without mutating the input", function()
   T.eq({ out[1].id, out[2].id }, { B, A })
 end)
 
-T.test("findText is exact equality", function()
-  local list = { text(A, "hello"), text(B, "Hello") }
-  T.eq(pins.findText(list, "Hello"), 2)
-  T.eq(pins.findText(list, "hello "), nil)
+T.test("candidates have the same size and summary, and are texts", function()
+  local list = { text(A, "hello"), text(B, "Hello"), text(C, "hello"), { id = "1d-00000001", kind = "image", size = 5 } }
+  local out = pins.candidates(list, 5, "hello")
+  T.eq({ #out, out[1].id, out[2].id }, { 2, A, C })
+  T.eq(pins.candidates(list, 6, "hello"), {})
+  T.eq(pins.candidates(list, 5, "hellO"), {})
+end)
+
+T.test("textRecord keeps the size in bytes and the summary, never the text", function()
+  T.eq(pins.textRecord(A, 7, "caff\u{e8}\n", "caff\u{e8}"), { id = A, kind = "text", created = 7, size = 7, preview = "caff\u{e8}" })
+end)
+
+T.test("payload names the file of a text and of an image, and its place in trash/", function()
+  T.eq(pins.payload({ id = A, kind = "text" }), {
+    dir = "texts",
+    name = A .. ".txt",
+    rel = "texts/" .. A .. ".txt",
+    staged = "trash/" .. A .. ".txt",
+  })
+  T.eq(pins.payload({ id = B, kind = "image", file = "images/" .. B .. ".png" }), {
+    dir = "images",
+    name = B .. ".png",
+    rel = "images/" .. B .. ".png",
+    staged = "trash/" .. B .. ".png",
+  })
 end)
 
 T.test("findSha matches image pins only", function()
@@ -126,6 +152,10 @@ local function image(id, ext)
 end
 
 local function doc(list)
+  return { version = 2, pins = list }
+end
+
+local function legacyDoc(list)
   return { version = 1, pins = list }
 end
 
@@ -141,14 +171,41 @@ T.test("decode accepts an empty list", function()
 end)
 
 T.test("decode rejects a wrong version or a non-list as fully corrupt", function()
-  T.eq(pins.decode({ version = 2, pins = {} }), nil)
-  T.eq(pins.decode({ version = 1, pins = "x" }), nil)
-  T.eq(pins.decode({ version = 1, pins = { a = 1 } }), nil)
+  T.eq(pins.decode({ version = 1, pins = {} }), nil)
+  T.eq(pins.decode({ version = 3, pins = {} }), nil)
+  T.eq(pins.decodeLegacy({ version = 2, pins = {} }), nil)
+  T.eq(pins.decode({ version = 2, pins = "x" }), nil)
+  T.eq(pins.decode({ version = 2, pins = { a = 1 } }), nil)
   T.eq(pins.decode("x"), nil)
   T.eq(pins.decode(nil), nil)
 end)
 
-T.test("decode counts a text record with invalid UTF-8 as invalid", function()
+T.test("decode rejects a text record without a size or a summary, so a version 1 record too", function()
+  local bad = {}
+  for i, over in ipairs({ { size = -1 }, { size = 1.5 }, { size = "3" }, { size = math.huge }, { preview = 3 }, { created = "x" } }) do
+    local rec = text(string.format("1a-%08x", i), "abc")
+    for k, v in pairs(over) do
+      rec[k] = v
+    end
+    table.insert(bad, rec)
+  end
+  table.insert(bad, legacyText(A, "abc"))
+  local list, invalid = pins.decode(doc(bad))
+  T.eq({ #list, invalid }, { 0, #bad })
+end)
+
+T.test("decodeLegacy reads a version 1 store with its texts", function()
+  local list, invalid = pins.decodeLegacy(legacyDoc({ legacyText(A, "a\n"), image(B, "png"), text(C, "no text field") }))
+  T.eq({ #list, invalid }, { 2, 1 })
+  T.eq(list, { legacyText(A, "a\n"), image(B, "png") })
+end)
+
+T.test("decodeLegacy counts a text with invalid UTF-8 as invalid", function()
+  local list, invalid = pins.decodeLegacy(legacyDoc({ legacyText(A, "ok"), legacyText(B, "\x80abc") }))
+  T.eq({ #list, invalid }, { 1, 1 })
+end)
+
+T.test("decode counts a summary with invalid UTF-8 as invalid", function()
   local list, invalid = pins.decode(doc({ text(A, "ok"), text(B, "\x80abc"), text(C, "caf\xc3") }))
   T.eq({ #list, invalid, list[1].id }, { 1, 2, A })
 end)
@@ -174,7 +231,7 @@ end)
 
 T.test("decode rejects duplicate ids, keeping the first", function()
   local list, invalid = pins.decode(doc({ text(A, "one"), text(A, "two") }))
-  T.eq({ #list, invalid, list[1].text }, { 1, 1, "one" })
+  T.eq({ #list, invalid, list[1].preview }, { 1, 1, "one" })
 end)
 
 T.test("decode ignores unknown fields and text pins carry no sha256", function()
@@ -188,7 +245,7 @@ end)
 T.test("encode wraps a copy of the list with the version", function()
   local list = { text(A, "a") }
   local out = pins.encode(list)
-  T.eq(out, { version = 1, pins = { text(A, "a") } })
+  T.eq(out, { version = 2, pins = { text(A, "a") } })
   out.pins[1] = nil
   T.eq(#list, 1)
 end)
@@ -197,19 +254,6 @@ local function baseOf(pin)
   return pin.file:match("[^/]+$")
 end
 
-T.test("reconcile drops image pins whose file is gone and keeps text pins", function()
-  local list = { text(A, "a"), image(B, "png"), image(C, "jpg") }
-  local out, removed = pins.reconcile(list, { baseOf(list[2]) })
-  T.eq({ #out, removed, out[1].id, out[2].id }, { 2, 1, A, B })
-  T.eq(#list, 3)
-end)
-
-T.test("reconcile keeps everything when all files exist", function()
-  local list = { image(B, "png") }
-  local out, removed = pins.reconcile(list, { baseOf(list[1]) })
-  T.eq({ #out, removed }, { 1, 0 })
-end)
-
 T.test("orphans lists unreferenced names, dotfiles included, never a referenced one", function()
   local list = { image(B, "png") }
   local names = { baseOf(list[1]), "orphan.png", ".incoming-x", ".incoming-x.txt" }
@@ -217,15 +261,26 @@ T.test("orphans lists unreferenced names, dotfiles included, never a referenced 
   T.eq(pins.orphans(list, { baseOf(list[1]) }), {})
 end)
 
-T.test("restorable finds staged images of pins still listed", function()
-  local list = { text(A, "a"), image(B, "png"), image(C, "jpg") }
-  local trash = { A .. ".json", B .. ".json", B .. ".png", "junk", "other.png" }
-  T.eq(pins.restorable(list, trash), { B .. ".png" })
-  T.eq(pins.restorable(list, {}), {})
+T.test("orphanTexts lists the unreferenced texts, newest first by their clock, not by their spelling", function()
+  local list = { text(A, "a") }
+  local older, newer, longest = "ff-00000001", "100-00000001", "19b1bebd900-00000002"
+  local names = {
+    A .. ".txt", older .. ".txt", newer .. ".txt", longest .. ".txt",
+    newer .. ".txt.tmp", "notes.txt", "../x.txt", B, B .. ".png", "readme",
+  }
+  T.eq(pins.orphanTexts(list, names), { longest, newer, older })
+  T.eq(pins.orphanTexts(list, { A .. ".txt" }), {})
 end)
 
-T.test("restorable ignores a staged image whose pin is no longer listed", function()
-  T.eq(pins.restorable({ text(A, "a") }, { B .. ".png" }), {})
+T.test("isStaleTextTmp knows only the tmp of a text file", function()
+  T.truthy(pins.isStaleTextTmp(A .. ".txt.tmp"))
+  for _, name in ipairs({ A .. ".txt", A .. ".tmp", "x.txt.tmp", "../" .. A .. ".txt.tmp", A .. ".txt.tmp2" }) do
+    T.falsy(pins.isStaleTextTmp(name), name)
+  end
+end)
+
+T.test("createdOf reads the clock of an id", function()
+  T.eq(pins.createdOf("19b1bebd900-0000000a"), 1765700000000)
 end)
 
 T.test("parseCommand accepts pin and dump and ignores the argument", function()

@@ -6,6 +6,7 @@ local clip = require("../pinboard/lib/clipboard")
 local Queue = require("../pinboard/lib/queue")
 local Storage = require("../pinboard/lib/storage")
 local capture = require("../pinboard/lib/capture")
+local view = require("../pinboard/lib/view")
 
 local D = "/d"
 local MIB = 1048576
@@ -20,12 +21,17 @@ local function fakeSha(bytes)
   return string.rep(string.format("%08x", sum), 8)
 end
 
+-- The whole text of a pin, from its file.
+local function fileText(nc, pin)
+  return nc.fs[D .. "/texts/" .. pin.id .. ".txt"]
+end
+
 -- A fake host whose wl-paste offers `offer` (list-types stdout) and pastes
 -- `payload`. Overridable per test: nc.listResult, nc.pasteResult, nc.shaResult.
 local function host(opts)
   opts = opts or {}
   local nc = fakeNc.new()
-  for _, dir in ipairs({ D, D .. "/images", D .. "/trash" }) do
+  for _, dir in ipairs({ D, D .. "/images", D .. "/texts", D .. "/trash" }) do
     nc.dirs[dir] = true
   end
   nc.offer = opts.offer or "image/png\n"
@@ -49,7 +55,7 @@ local function host(opts)
       return { exitCode = 0, stdout = "", stderr = "", timedOut = false }
     end
   end
-  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later })
+  local st = Storage.new({ nc = nc, pins = pins, dir = D, nowMs = nc.nowMs, log = nc.log, notify = nc.notify, later = nc.later, clip = clip, summary = view.summaryPreview })
   st.loaded = true -- the startup job is not part of these specs
   local counter = 0
   local d = {
@@ -208,7 +214,7 @@ end)
 T.test("text is stored verbatim through the temp file, without a sha256", function()
   local d, nc, st = host({ offer = "text/plain;charset=utf-8\ntext/plain\nimage/png\n", payload = "line\n" })
   pin(d)
-  T.eq(st.list[1].text, "line\n")
+  T.eq(fileText(nc, st.list[1]), "line\n")
   T.eq(st.list[1].kind, "text")
   T.eq(st.list[1].sha256, nil)
   T.eq(d.published, 1)
@@ -240,7 +246,7 @@ T.test("a duplicate text moves to the top; near-duplicates are distinct pins", f
   end
   local texts = {}
   for i, p in ipairs(st.list) do
-    texts[i] = p.text
+    texts[i] = fileText(nc, p)
   end
   T.eq(texts, { "hello", "Hello", "hello\n" })
 end)
@@ -249,7 +255,7 @@ T.test("text keeps a trailing newline and non-ASCII exactly", function()
   local d, nc, st = host()
   setText(nc, "caffè ✓")
   pin(d)
-  T.eq(st.list[1].text, "caffè ✓")
+  T.eq(fileText(nc, st.list[1]), "caffè ✓")
 end)
 
 T.test("text of exactly 1 MiB is accepted and one byte more is rejected", function()
@@ -279,13 +285,13 @@ end)
 T.test("text wins over an image offered by the same source", function()
   local d, nc, st = host({ offer = "image/png\ntext/plain\n", payload = "words" })
   pin(d)
-  T.eq({ st.list[1].kind, st.list[1].text }, { "text", "words" })
+  T.eq({ st.list[1].kind, fileText(nc, st.list[1]) }, { "text", "words" })
 end)
 
 T.test("a source with no text/plain variant that offers a latin1-only plain text still pastes it", function()
   local d, nc, st = host({ offer = "text/plain;charset=latin1\n", payload = "abc" })
   pin(d)
-  T.eq(st.list[1].text, "abc")
+  T.eq(fileText(nc, st.list[1]), "abc")
   T.truthy(nc.runs[2].cmd:find("--type 'text/plain;charset=latin1'", 1, true))
 end)
 
@@ -416,7 +422,7 @@ T.test("without wl-paste the clipboardText fallback pins text and runs nothing",
   local d, nc, st = host({ wlPaste = false })
   nc.clipboard = "from fallback"
   pin(d)
-  T.eq({ st.list[1].text, #nc.runs, d.published, keys(nc) }, { "from fallback", 0, 1, { "notify.no_wl_clipboard" } })
+  T.eq({ fileText(nc, st.list[1]), #nc.runs, d.published, keys(nc) }, { "from fallback", 0, 1, { "notify.no_wl_clipboard" } })
 end)
 
 T.test("the no-wl-clipboard notice shows once per service lifetime", function()
@@ -446,7 +452,7 @@ T.test("the fallback applies the same text rules and dedup", function()
   pin(d)
   nc.clipboard = "dup"
   pin(d)
-  T.eq({ #st.list, st.list[1].text, d.published }, { 2, "dup", 3 })
+  T.eq({ #st.list, fileText(nc, st.list[1]), d.published }, { 2, "dup", 3 })
 end)
 
 T.test("a late callback after expire does nothing", function()
@@ -530,9 +536,9 @@ T.test("a history text entry is pinned as an independent Fissato and published o
   pinEntry(d, ENTRY)
   T.eq(nc.entryReads, { ENTRY })
   T.eq(ids(st.list), { ID1 })
-  T.eq({ st.list[1].kind, st.list[1].text, st.list[1].created }, { "text", "from history\nline 2", nc.time })
+  T.eq({ st.list[1].kind, fileText(nc, st.list[1]), st.list[1].created }, { "text", "from history\nline 2", nc.time })
   T.eq({ d.published, keys(nc), incoming(nc), #nc.runs }, { 1, {}, {}, 0 })
-  T.eq(pins.decode(nc.json.decode(nc.fs[D .. "/pins.json"]))[1].text, "from history\nline 2")
+  T.eq(pins.decode(nc.json.decode(nc.fs[D .. "/pins.json"])), st.list)
 end)
 
 T.test("a history entry whose text is already pinned moves that Fissato to the top", function()
@@ -541,7 +547,7 @@ T.test("a history entry whose text is already pinned moves that Fissato to the t
   pinEntry(d, ENTRY)
   pinEntry(d, "other")
   pinEntry(d, ENTRY)
-  T.eq({ #st.list, st.list[1].text, st.list[1].id, d.published }, { 2, "same", ID1, 3 })
+  T.eq({ #st.list, fileText(nc, st.list[1]), st.list[1].id, d.published }, { 2, "same", ID1, 3 })
 end)
 
 T.test("without the history API the job notifies once, changes nothing and frees the queue", function()

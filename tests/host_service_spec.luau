@@ -95,7 +95,7 @@ T.test("startup: the first publish is not ready, the load makes it ready with th
   local h = FakeHost.new(ENTRIES)
   h:seedPins({ text(A), text(B) })
   local svc = h:start("service")
-  T.eq(h:snapshot(), { rev = 1, ready = false, imagesSupported = true, count = 0, pins = {} })
+  T.eq(h:snapshot(), { rev = 1, ready = false, blocked = false, imagesSupported = true, count = 0, pins = {} })
   h:drain()
   local snap = h:snapshot()
   T.eq(snap.rev, 2)
@@ -346,7 +346,7 @@ T.test("ipc: pin captures the clipboard", function()
   end
   svc:ipc("pin")
   h:drain()
-  T.eq(h:snapshot().pins[1].text, "from ipc")
+  T.eq({ h:snapshot().pins[1].preview, h:storedTexts() }, { "from ipc", { "from ipc" } })
 end)
 
 T.test("ipc: an unknown event is rejected and logged", function()
@@ -406,7 +406,10 @@ T.test("atomic save: a failed tmp write attempts no rename and keeps pins.json",
   h.nc.failOn("write", "pins.json.tmp")
   h:resetOps()
   send("move", A, "after:" .. C)
-  T.eq(h.fileOps, { { op = "write", path = tmp, ok = false } })
+  T.eq(h.fileOps, {
+    { op = "write", path = tmp, ok = false },
+    { op = "remove", path = tmp, ok = false },
+  })
   T.eq(h:file(pinsPath(h)), before)
   T.eq(h.notes[1].body, "notify.save_failed")
   T.eq(ids(h:snapshot().pins), { A, B, C })
@@ -628,7 +631,7 @@ T.test("pin: a text clipboard becomes a pin, published once, with the temp file 
   T.eq(publishes(svc), before + 1, "one publish")
   local snap = h:snapshot()
   T.eq(snap.count, 1)
-  T.eq(snap.pins[1].text, "pinned text")
+  T.eq({ snap.pins[1].preview, h:storedTexts() }, { "pinned text", { "pinned text" } })
   T.eq(snap.pins[1].kind, "text")
   T.eq(h:storedIds(), { snap.pins[1].id })
   T.truthy(incoming, "the paste command ran")

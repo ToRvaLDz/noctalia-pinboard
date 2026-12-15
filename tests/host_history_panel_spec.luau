@@ -524,15 +524,6 @@ end)
 
 local CMD_KEY = "pinboard.cmd"
 
--- The Fissati as stored (pins.json, never the snapshot), top first.
-local function storedTexts(h, svc)
-  local out = {}
-  for i, pin in ipairs(pins.decode(svc.nc.json.decode(h:file(h.dataDir .. "/pins.json")))) do
-    out[i] = pin.text
-  end
-  return out
-end
-
 local function isChecked(pnl, id)
   local node = pnl:find("hpin:" .. id)
   return node ~= nil and node.type == "row" and node.children[1].props.name == "check"
@@ -545,7 +536,7 @@ T.test("the pin button sends pin-history with the entry id only, and the Fissato
   pnl:click("hpin:e1")
   h:drain()
   T.eq(pnl.nc.state.get(CMD_KEY), { action = "pin-history", id = "e1", seq = 1, src = "panel" })
-  T.eq(storedTexts(h, svc), { LONG, "older" })
+  T.eq(h:storedTexts(), { LONG, "older" })
   T.eq(pnl.isOpen, true, "pinning does not close the panel")
   T.eq(#h.notes, 0)
 end)
@@ -610,7 +601,7 @@ T.test("check: an entry that is already the top Fissato still shows it, and noth
   end, { FakeHost.textPin(A, "same text"), FakeHost.textPin(B, "other") })
   pnl:click("hpin:e1")
   h:drain()
-  T.eq(storedTexts(h, svc), { "same text", "other" })
+  T.eq(h:storedTexts(), { "same text", "other" })
   T.truthy(isChecked(pnl, "e1"))
 end)
 
@@ -641,7 +632,7 @@ T.test("pinning beside an open NoteCard works, shows the check and loses no type
   h:drain()
   pnl:click("hpin:e1")
   h:drain()
-  T.eq(storedTexts(h, svc), { "from the history" })
+  T.eq(h:storedTexts(), { "from the history" })
   T.truthy(isChecked(pnl, "e1"), "the check shows beside the edit view")
   T.eq(X.bodyKey(pnl), key, "the input was not replaced")
   X.waitAndTick(h, pnl, 800)

@@ -122,7 +122,7 @@ T.test("a right click pins the clipboard from the widget, with one notification"
   widget:tap("right")
   h:drain()
   T.eq(widget.nc.state.get(CMD_KEY), { action = "pin", src = "widget" }, "no seq: the widget expects no answer")
-  T.eq(h:snapshot().pins[1].text, "from the bar")
+  T.eq(h:storedTexts()[1], "from the bar")
   T.eq(h:snapshot().count, 2)
   T.eq(bodies(h), { "notify.pinned" })
 end)

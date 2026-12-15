@@ -51,22 +51,28 @@ local function commandFailed(res)
   return res.exitCode ~= 0 or res.timedOut == true
 end
 
--- Commit the new list, then publish once. renamed: an image file to remove
--- again when the commit fails.
+-- saved: the store has the change (a refused one was notified by the store).
+-- One publish per change.
+local function endSaved(job, saved)
+  if not saved then
+    return finish(job)
+  end
+  cleanup(job)
+  job.d.publish()
+  job.ctx.done()
+end
+
+-- renamed: an image file to remove again when the commit fails.
 local function commitAndPublish(job, newList, renamed)
   local d = job.d
   if not job.ctx.alive() then
     return
   end
-  if not d.st:commit(newList) then
-    if renamed ~= nil then
-      d.nc.removeFile(d.st:path(renamed))
-    end
-    return finish(job)
+  local saved = d.st:commit(newList)
+  if not saved and renamed ~= nil then
+    d.nc.removeFile(d.st:path(renamed))
   end
-  cleanup(job)
-  d.publish()
-  job.ctx.done()
+  endSaved(job, saved)
 end
 
 local function newId(job)
@@ -75,8 +81,9 @@ local function newId(job)
   return job.id
 end
 
--- The last step of a text pin. index: where the same text already is, or nil.
-local function storeText(job, text, index)
+-- The last step of a text pin. index: where the same text already is, or nil;
+-- preview: the summary of the text.
+local function storeText(job, text, index, preview)
   local d = job.d
   if index ~= nil then
     return commitAndPublish(job, d.pins.moveToTop(d.st.list, index))
@@ -85,8 +92,7 @@ local function storeText(job, text, index)
   if id == nil then
     return failed(job)
   end
-  local pin = { id = id, kind = "text", text = text, created = math.floor(d.nc.nowMs()) }
-  commitAndPublish(job, d.pins.prepend(d.st.list, pin))
+  endSaved(job, d.st:addText(id, text, preview))
 end
 
 -- The check, the search for the same text and the commit each run in a callback
@@ -99,9 +105,9 @@ local function ingestText(job, text)
     return finish(job, rule[1], nil, rule[2])
   end
   d.later(ctx.guard(function()
-    d.st:findText(ctx, text, function(index)
+    d.st:findText(ctx, text, function(index, preview)
       d.later(ctx.guard(function()
-        storeText(job, text, index)
+        storeText(job, text, index, preview)
       end))
     end)
   end))

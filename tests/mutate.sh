@@ -18,7 +18,7 @@ host_service_spec.luau|service|      notifyDeleted(id)|
 host_service_spec.luau|service|  local list = store ~= nil and store.list or {}|  local list = store ~= nil and store.order or {}
 host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
-host_panel_spec.luau|panel|text = view.flatPreview(pin.text)|text = view.preview(pin.text)
+host_interrupt_spec.luau|service|    summary = view.summaryPreview,|    summary = view.preview,
 host_panel_spec.luau|panel|query = view.flatPreview(found.query)|query = found.query
 host_search_spec.luau|panel|  if answer.req ~= searchSeq then|  if false then
 host_search_spec.luau|panel|  if answer.rev ~= snapshotRev() then|  if false then
@@ -31,7 +31,6 @@ host_history_panel_spec.luau|panel|    if token ~= copyToken then|    if false t
 host_history_panel_spec.luau|panel|  local token = copyToken + 1|  local token = copyToken
 host_history_panel_spec.luau|panel|  isOpen = false|  isOpen = false; copyToken -= 1
 host_history_panel_spec.luau|panel|  sendCmd("pin-history", id)|  sendCmd("pin", id)
-host_history_panel_spec.luau|panel|  return type(top.text) ~= "string" or #top.text == pending.size|  return true
 host_history_panel_spec.luau|panel|local PIN_WAIT_MS = 5000|local PIN_WAIT_MS = 50000000
 host_history_panel_spec.luau|panel|  if checkedPin ~= nil and now >= checkedPin.expires then|  if false then
 host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
@@ -42,6 +41,10 @@ host_tile_spec.luau|tile|  noctalia.state.set(TAB_KEY, TAB_PINS)|
 host_tile_spec.luau|tile|local TAB_PINS = "pins"|local TAB_PINS = "notes"
 host_tile_spec.luau|tile|  noctalia.togglePanel(PANEL_ID)|
 host_interrupt_spec.luau|service|  notify("notify.operation_failed", nil, true)|
+host_interrupt_spec.luau|service|    queue:pushFront(loadJob("reload"), LOAD_JOB)|
+host_interrupt_spec.luau|service|    store:block()|
+host_texts_spec.luau|service|    if text == nil or #text ~= pin.size then -- gone, or changed by hand|    if text == nil then
+host_history_panel_spec.luau|panel|  return top.size == pending.size|  return true
 host_notes_spec.luau|service|      notifyNoteDeleted(id)|
 host_notes_selection_spec.luau|service|  elseif action == "note-from-selection" then|  elseif false then
 host_notes_panel_spec.luau|panel|        notesTab.leave()|

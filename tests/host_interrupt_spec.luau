@@ -47,6 +47,111 @@ T.test("a job stopped by the CPU budget says so, and the next one runs", functio
   T.eq(h:storedIds(), { C })
 end)
 
+T.test("a job stopped between the index and the list in memory: the next change keeps what is on disk", function()
+  local h, svc = boot({ text(A), text(B), text(C) })
+  h:killAfter("service", "renameFile", function(_, to)
+    return to == h.dataDir .. "/pins.json"
+  end)
+  svc:ipc("delete", A)
+  svc:ipc("move", C .. " before:" .. B)
+  h:drain()
+  T.eq(h:storedIds(), { C, B }, "the deleted one is not saved again")
+  T.eq({ h:snapshot().count, bodies(h) }, { 2, { "notify.operation_failed" } })
+end)
+
+T.test("the Undo of an earlier delete still works after an interrupted job", function()
+  local h, svc = boot({ text(A), text(B), text(C) })
+  svc:ipc("delete", B)
+  h:drain()
+  h:killAfter("service", "state.set", isSnapshot)
+  svc:ipc("delete", A)
+  h:drain()
+  T.eq(h:storedIds(), { C })
+  h:action(h.notes[1], "undo")
+  h:drain()
+  T.eq(h:storedIds(), { B, C })
+end)
+
+-- Loads ------------------------------------------------------------------------
+
+local function indexOf(h)
+  return h:file(h.dataDir .. "/pins.json")
+end
+
+local function assertBlocked(h, svc, before)
+  local snap = h:snapshot()
+  T.eq({ snap.ready, snap.blocked, snap.count }, { true, true, 0 })
+  T.eq({ h.notes[#h.notes].kind, h.notes[#h.notes].body }, { "error", "notify.store_unreadable" })
+  h.runner = function(cmd)
+    if type(cmd) == "table" then
+      return { stdout = "text/plain\n" }
+    end
+    local path = cmd:match("> '([^']+)'$")
+    return {
+      effects = function(fs)
+        fs.fs[path] = "lost?"
+      end,
+    }
+  end
+  svc:ipc("pin")
+  h:drain()
+  T.eq(h.notes[#h.notes].body, "notify.save_failed", "a pin says it was not stored")
+  T.eq(indexOf(h), before, "pins.json is as it was")
+end
+
+T.test("a load stopped by the budget blocks the store: nothing is listed, saved or lost", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({ text(A), text(B) })
+  local before = indexOf(h)
+  h:killAfter("service", "json.decode", function(bytes)
+    return bytes == before
+  end)
+  local svc = h:start("service")
+  h:drain()
+  assertBlocked(h, svc, before)
+  h:reload("service")
+  h:drain()
+  T.eq({ h:snapshot().blocked, h:storedTexts() }, { false, { "text " .. A, "text " .. B } })
+end)
+
+T.test("a reload stopped by the budget blocks the store too", function()
+  local h, svc = boot({ text(A), text(B) })
+  local reads = 0
+  h:killAfter("service", "state.set", isSnapshot)
+  svc:ipc("delete", A)
+  local read = svc.nc.listDir
+  svc.nc.listDir = function(path)
+    reads += 1
+    if reads == 1 then
+      error("stopped")
+    end
+    return read(path)
+  end
+  h:drain()
+  T.eq(bodies(h), { "notify.operation_failed", "notify.store_unreadable" })
+  assertBlocked(h, svc, indexOf(h))
+end)
+
+T.test("an old store over 64 KiB is reported, left as it is and shown as blocked", function()
+  local h = FakeHost.new(ENTRIES)
+  local before = h:seedLegacyPins({ text(A, string.rep("a", 70000)) })
+  local svc = h:start("service")
+  h:drain()
+  assertBlocked(h, svc, before)
+end)
+
+T.test("an old store becomes version 2 at the first start, with the same texts in the same order", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedLegacyPins({ text(B, "b\r\n"), FakeHost.imagePin(C), text(A, "a\0") })
+  h:start("service")
+  h:drain()
+  T.eq({ h:storedIds(), h:storedTexts(), h.notes }, { { B, C, A }, { "b\r\n", "a\0" }, {} })
+  T.eq({ h:snapshot().blocked, h:snapshot().pins[1] }, {
+    false,
+    { id = B, kind = "text", created = 1, size = 3, preview = "b " },
+  })
+end)
+
 T.test("several waiting deletes run in one callback each", function()
   local h, svc = boot({ text(A), text(B), text(C) })
   h:resetOps()

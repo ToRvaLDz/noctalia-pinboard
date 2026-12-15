@@ -24,6 +24,8 @@
 local FakeNc = require("./fake_nc")
 local Json = require("./fake_json")
 local FakeUi = require("./fake_ui")
+local pinsModel = require("../pinboard/lib/pins")
+local viewLib = require("../pinboard/lib/view")
 
 local M = {}
 M.__index = M
@@ -1891,6 +1893,7 @@ end
 
 -- Fixtures of the pinboard plugin ---------------------------------------
 
+-- A pin for seedPins: the record plus its whole text, which the index never has.
 function M.textPin(id, text)
   return { id = id, kind = "text", text = text, created = 1 }
 end
@@ -1907,14 +1910,29 @@ function M.imagePin(id)
   }
 end
 
--- Writes pins.json as the service stores it, and the file of every image pin.
+-- Writes pins.json as the service stores it, and the file of every pin.
 function M:seedPins(list)
-  self:putFile(self.dataDir .. "/pins.json", Json.encode({ version = 1, pins = list }))
+  local records = {}
+  for i, pin in ipairs(list) do
+    records[i] = pin
+    if pin.kind == "text" then
+      records[i] = pinsModel.textRecord(pin.id, pin.created, pin.text, viewLib.summaryPreview(pin.text))
+    end
+    self:putFile(self.dataDir .. "/" .. pinsModel.payload(pin).rel, pin.text or "png")
+  end
+  self:putFile(self.dataDir .. "/pins.json", Json.encode({ version = 2, pins = records }))
+end
+
+-- Writes a version 1 store, with the texts in pins.json. Returns its bytes.
+function M:seedLegacyPins(list)
+  local bytes = Json.encode({ version = 1, pins = list })
+  self:putFile(self.dataDir .. "/pins.json", bytes)
   for _, pin in ipairs(list) do
     if pin.kind == "image" then
       self:putFile(self.dataDir .. "/" .. pin.file, "png")
     end
   end
+  return bytes
 end
 
 -- Puts a value into the state store before any entry starts (no watchers yet).
@@ -1936,6 +1954,19 @@ function M:storedIds()
     ids[i] = pin.id
   end
   return ids
+end
+
+-- The whole texts of the stored text pins, top first: pins.json for the order,
+-- texts/ for the bytes, never the snapshot.
+function M:storedTexts()
+  local out = {}
+  for _, id in ipairs(self:storedIds()) do
+    local bytes = self.nc.fs[self.dataDir .. "/texts/" .. id .. ".txt"]
+    if bytes ~= nil then
+      table.insert(out, bytes)
+    end
+  end
+  return out
 end
 
 return M

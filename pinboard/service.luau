@@ -3,10 +3,13 @@
 -- state snapshot for the panel and widget (other tickets).
 --
 -- Published state (noctalia.state):
---   pinboard.snapshot  { rev, ready, imagesSupported, count, pins }
+--   pinboard.snapshot  { rev, ready, blocked, imagesSupported, count, pins }
+--     pins are the records of the index (lib/pins.luau): a text has its size and
+--     its summary here, never the whole text.
 --     rev continues from the previous snapshot in this Noctalia session (the
 --     state store outlives a plugin reload) and restarts at 1 after a restart.
 --     ready is false until the startup job (load, reconcile, cleanup) is done.
+--     blocked: the Fissati could not be read, so none is listed or saved.
 --   pinboard.count  a plain number, the widget's counter: the pin count, set
 --     only once ready. The host has no partial read of a state value, so the
 --     widget watches this key and never decodes the whole snapshot. A reload
@@ -39,7 +42,7 @@
 --   pin-history <entry-id> pins the text of one entry of Noctalia's clipboard
 --     history (ids: noctalia msg clipboard-list). It needs a Noctalia that has
 --     noctalia.clipboardEntryText; without it the answer is one notification.
---     It starts no process and writes only pins.json. The native id is used
+--     It starts no process and writes only the store. The native id is used
 --     for the read only, the Fissato gets its own id.
 --
 -- NoteCards (the same queue, one more store):
@@ -71,6 +74,7 @@
 
 local pins = require("./lib/pins.luau")
 local clip = require("./lib/clipboard.luau")
+local view = require("./lib/view.luau")
 local Queue = require("./lib/queue.luau")
 local Storage = require("./lib/storage.luau")
 local capture = require("./lib/capture.luau")
@@ -135,9 +139,11 @@ local search = Search.new({
 local function publish()
   rev += 1
   local list = store ~= nil and store.list or {}
+  local blocked = ready and (store == nil or store.blocked)
   noctalia.state.set(SNAPSHOT_KEY, {
     rev = rev,
     ready = ready,
+    blocked = blocked,
     imagesSupported = imagesSupported,
     count = #list,
     pins = list,
@@ -146,7 +152,14 @@ local function publish()
     noctalia.state.set(COUNT_KEY, #list)
   end
   noctalia.log(
-    string.format("publish rev=%d ready=%s imagesSupported=%s count=%d", rev, tostring(ready), tostring(imagesSupported), #list)
+    string.format(
+      "publish rev=%d ready=%s blocked=%s imagesSupported=%s count=%d",
+      rev,
+      tostring(ready),
+      tostring(blocked),
+      tostring(imagesSupported),
+      #list
+    )
   )
   search:listChanged()
 end
@@ -212,6 +225,8 @@ local function startStore()
   store = Storage.new({
     nc = noctalia,
     pins = pins,
+    clip = clip,
+    summary = view.summaryPreview,
     dir = dir,
     nowMs = noctalia.nowMs,
     log = noctalia.log,
@@ -233,13 +248,40 @@ local function startStore()
   return true
 end
 
--- A job that threw, was stopped by the host's CPU budget or expired may have
--- done half of its work: the user is told, whatever the job was.
-local function onJobFailed()
-  notify("notify.operation_failed", nil, true)
+-- The job that loads the store: method is "load" at start, "reload" later.
+local LOAD_JOB = "load"
+
+local function loadJob(method)
+  return function(ctx)
+    store[method](store, ctx, function()
+      ready = true
+      publish()
+      ctx.done()
+    end)
+  end
 end
 
-local queue = Queue.new({
+local queue
+
+-- A job that threw, was stopped by the host's CPU budget or expired may have
+-- changed the disk and not the list in memory: the user is told, and the store
+-- is read again before any other job. A load that fails is not tried again, the
+-- same file would stop it again: the store is blocked.
+local function onJobFailed(name)
+  if name == LOAD_JOB then
+    store:block()
+    ready = true
+    publish()
+    notify("notify.store_unreadable", nil, true)
+    return
+  end
+  notify("notify.operation_failed", nil, true)
+  if not store.blocked then
+    queue:pushFront(loadJob("reload"), LOAD_JOB)
+  end
+end
+
+queue = Queue.new({
   now = noctalia.nowMs,
   log = noctalia.log,
   later = later,
@@ -330,10 +372,13 @@ end
 
 local function copyText(ctx, pin)
   local started = store:readText(pin, ctx.guard(function(text)
-    if text ~= nil and noctalia.copyToClipboard(text, "text/plain") then
-      return ctx.done()
+    if text == nil or #text ~= pin.size then -- gone, or changed by hand
+      return copyFailed(ctx)
     end
-    copyFailed(ctx)
+    if not noctalia.copyToClipboard(text, "text/plain") then
+      return copyFailed(ctx)
+    end
+    ctx.done()
   end))
   if not started then
     copyFailed(ctx)
@@ -716,13 +761,7 @@ publish()
 local started = startStore()
 publishNotes()
 if started then
-  queue:push(function(ctx)
-    store:load(ctx, function()
-      ready = true
-      publish()
-      ctx.done()
-    end)
-  end)
+  queue:push(loadJob("load"), LOAD_JOB)
   queue:push(function(ctx)
     notesStore:load(ctx, function()
       notesReady = true
