@@ -34,7 +34,7 @@
 --   pinboard.notes  { rev, ready, blocked, count, notes = [{ id, title, preview,
 --     color, created, updated, seq }] }  summaries only: a full body never
 --     travels on this key. blocked means read-only (something could not be read).
---   pinboard.cmd note verbs (from the panel; each also needs the writer's seq):
+--   pinboard.cmd note verbs (from the panel; only note-new and note-open need the writer's seq):
 --     note-new <id>     reserve an id for a card that is not written yet
 --     note-open <id>    answer with the card's body
 --     note-delete <id>, note-restore <id>, note-export <id>,
