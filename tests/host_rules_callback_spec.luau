@@ -59,3 +59,5 @@ T.test("opsPerCallback: resetOps clears the grouping, and a kind filter leaves o
   h:resetOps()
   T.eq(h:opsPerCallback(), {})
 end)
+
+T.finish()

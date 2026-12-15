@@ -231,3 +231,5 @@ T.test("a tick that ends a hung job does not run the next export's first slice b
   h:drain()
   T.eq(maxOf(h:opsPerCallback("write")), SLICE)
 end)
+
+T.finish()

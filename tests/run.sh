@@ -11,6 +11,9 @@
 #     panel "$(cat pinboard/panel.luau)" widget "$(cat pinboard/widget.luau)" \
 #     tile "$(cat pinboard/tile.luau)"
 # A host spec started without those arguments fails with "run tests/run.sh".
+#
+# T.finish() is what turns a failed case into exit 1, so a spec without it is
+# an error too.
 cd "$(dirname "$0")/.." || exit 1
 
 service=$(cat pinboard/service.luau) || exit 1
@@ -21,6 +24,10 @@ tile=$(cat pinboard/tile.luau) || exit 1
 status=0
 for spec in tests/*_spec.luau; do
   echo "== $spec"
+  if ! grep -q '^T\.finish()' "$spec"; then
+    echo "FAIL $spec never calls T.finish(): its failures would be lost"
+    status=1
+  fi
   case "$spec" in
     tests/host_*_spec.luau)
       luau "$spec" -a service "$service" panel "$panel" widget "$widget" tile "$tile" || status=1
