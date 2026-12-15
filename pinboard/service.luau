@@ -7,6 +7,10 @@
 --     rev continues from the previous snapshot in this Noctalia session (the
 --     state store outlives a plugin reload) and restarts at 1 after a restart.
 --     ready is false until the startup job (load, reconcile, cleanup) is done.
+--   pinboard.count  a plain number, the widget's counter: the pin count, set
+--     only once ready. The host has no partial read of a state value, so the
+--     widget watches this key and never decodes the whole snapshot. A reload
+--     leaves the previous value in place until the new service is ready.
 --
 -- Commands (all serialised through one FIFO queue):
 --   noctalia msg plugin torvaldz/pinboard:service all pin
@@ -68,6 +72,9 @@ local CMD_KEY = "pinboard.cmd"
 local NOTES_KEY = "pinboard.notes"
 local NOTE_BODY_KEY = "pinboard.note_body"
 local NOTE_SAVE_KEY = "pinboard.note_save"
+local COUNT_KEY = "pinboard.count"
+-- The src of the bar widget's pin command; only its pins get a success notification.
+local WIDGET_SRC = "widget"
 -- The manifest default; used when the setting reads as empty.
 local DEFAULT_EXPORT_DIR = "~/Documents/Pinboard"
 local MAX_JOB_MS = 60000
@@ -101,6 +108,9 @@ local function publish()
     count = #list,
     pins = list,
   })
+  if ready then
+    noctalia.state.set(COUNT_KEY, #list)
+  end
   noctalia.log(
     string.format("publish rev=%d ready=%s imagesSupported=%s count=%d", rev, tostring(ready), tostring(imagesSupported), #list)
   )
@@ -245,6 +255,27 @@ local function copyJob(id)
       return copyFailed(ctx)
     end
     copyImage(ctx, pin)
+  end
+end
+
+-- A pin from the bar widget confirms itself: the widget shows no list. Panel
+-- and IPC pins stay silent. capture.run publishes exactly once on success, a
+-- new pin or a duplicate moved to the top, so the notification rides on that
+-- publish and a failure gives only its own error.
+local function pinJob(src)
+  return function(ctx)
+    local d = deps
+    if src == WIDGET_SRC then
+      d = {}
+      for key, value in pairs(deps) do
+        d[key] = value
+      end
+      d.publish = function()
+        publish()
+        notify("notify.pinned")
+      end
+    end
+    capture.run(ctx, d)
   end
 end
 
@@ -568,9 +599,7 @@ local function dispatch(action, id, arg, src, seq)
       queue:push(job)
     end
   elseif cmd.action == "pin" then
-    queue:push(function(ctx)
-      capture.run(ctx, deps)
-    end)
+    queue:push(pinJob(src))
   elseif cmd.action == "delete" then
     queue:push(deleteJob(cmd.id))
   elseif cmd.action == "move" then

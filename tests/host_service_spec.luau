@@ -13,6 +13,7 @@ local A = "1a-00000001"
 local B = "1b-00000002"
 local C = "1c-00000003"
 local CMD_KEY = "pinboard.cmd"
+local COUNT_KEY = "pinboard.count"
 
 local function text(id, body)
   return FakeHost.textPin(id, body or ("text " .. id))
@@ -71,6 +72,21 @@ local function publishes(rt)
     end
   end
   return n
+end
+
+-- A runner for `pin`: the clipboard offers text/plain and holds `body`.
+local function clipboardRunner(body)
+  return function(cmd)
+    if type(cmd) == "table" then
+      return { stdout = "text/plain\n" }
+    end
+    local path = cmd:match("> '([^']+)'$")
+    return {
+      effects = function(fs)
+        fs.fs[path] = body
+      end,
+    }
+  end
 end
 
 -- Startup -------------------------------------------------------------
@@ -584,6 +600,91 @@ T.test("pin: an empty clipboard says so", function()
   writer(h, svc, "panel")("pin")
   T.eq(h.notes[1].body, "notify.empty")
   T.eq(h:snapshot().count, 0)
+end)
+
+-- Count and the widget's pin feedback ------------------------------------------
+
+local function bodiesOf(h)
+  local out = {}
+  for i, note in ipairs(h.notes) do
+    out[i] = note.body
+  end
+  return out
+end
+
+T.test("count: absent on a first start until the load is ready, then the loaded count", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({ text(A), text(B) })
+  local svc = h:start("service")
+  T.eq(svc.nc.state.get(COUNT_KEY), nil, "the startup publish is not ready: no count yet")
+  h:drain()
+  T.eq(svc.nc.state.get(COUNT_KEY), 2)
+end)
+
+T.test("count: follows pin, delete and restore", function()
+  local h, svc = boot({ text(A) })
+  h.runner = clipboardRunner("new text")
+  local send = writer(h, svc, "widget")
+  send("pin")
+  T.eq(svc.nc.state.get(COUNT_KEY), 2)
+  send("delete", A)
+  T.eq(svc.nc.state.get(COUNT_KEY), 1)
+  send("restore", A)
+  T.eq(svc.nc.state.get(COUNT_KEY), 2)
+end)
+
+T.test("count: a reload keeps the previous value until the new service is ready, then takes the loaded one", function()
+  local h, svc = boot({ text(A), text(B), text(C) })
+  T.eq(svc.nc.state.get(COUNT_KEY), 3)
+  h:reload("service")
+  T.eq(svc.nc.state.get(COUNT_KEY), 3, "not cleared by the startup publish")
+  h:drain()
+  T.eq(svc.nc.state.get(COUNT_KEY), 3)
+  svc:ipc("delete", A)
+  h:drain()
+  h:reload("service")
+  T.eq(svc.nc.state.get(COUNT_KEY), 2)
+  h:drain()
+  T.eq(svc.nc.state.get(COUNT_KEY), 2)
+end)
+
+T.test("notify: a widget pin shows one notification for a new pin and for a duplicate", function()
+  local h, svc = boot({ text(A, "dup"), text(B, "other") })
+  local send = writer(h, svc, "widget")
+  h.runner = clipboardRunner("fresh")
+  send("pin")
+  T.eq(bodiesOf(h), { "notify.pinned" })
+  T.eq(h.notes[1].kind, "info")
+  h.runner = clipboardRunner("dup")
+  send("pin")
+  T.eq(bodiesOf(h), { "notify.pinned", "notify.pinned" })
+  T.eq(h:storedIds()[1], A, "the duplicate moved to the top")
+end)
+
+T.test("notify: a widget pin that fails gives only the error, an empty clipboard only its message", function()
+  local h, svc = boot({})
+  local send = writer(h, svc, "widget")
+  h.runner = clipboardRunner("x")
+  h.nc.failOn("rename", "pins.json.tmp")
+  send("pin")
+  T.eq(bodiesOf(h), { "notify.save_failed" })
+  h.nc.clearFailures()
+  h.runner = function()
+    return { exitCode = 1, stderr = "Nothing is copied" }
+  end
+  send("pin")
+  T.eq(bodiesOf(h), { "notify.save_failed", "notify.empty" })
+end)
+
+T.test("notify: panel and IPC pins give no success notification", function()
+  local h, svc = boot({})
+  h.runner = clipboardRunner("from the panel")
+  writer(h, svc, "panel")("pin")
+  h.runner = clipboardRunner("from ipc")
+  svc:ipc("pin")
+  h:drain()
+  T.eq(h:snapshot().count, 2)
+  T.eq(#h.notes, 0)
 end)
 
 T.finish()

@@ -17,6 +17,8 @@ host_service_spec.luau|service|if res.timedOut then|if false then
 host_service_spec.luau|service|      notifyDeleted(id)|
 host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
+host_service_spec.luau|service|  if ready then|  if true then
+host_service_spec.luau|service|    if src == WIDGET_SRC then|    if true then
 host_notes_spec.luau|service|      notifyNoteDeleted(id)|
 host_notes_selection_spec.luau|service|  elseif action == "note-from-selection" then|  elseif false then
 host_notes_panel_spec.luau|panel|        notesTab.leave()|

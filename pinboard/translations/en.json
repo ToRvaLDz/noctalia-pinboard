@@ -1,6 +1,7 @@
 {
   "notify": {
     "title": "Pinboard",
+    "pinned": "Clipboard pinned",
     "empty": "The clipboard is empty",
     "nothing_pinnable": "Nothing pinnable in the clipboard",
     "too_large": "Image is {size} MB, over the {limit} MB limit",
