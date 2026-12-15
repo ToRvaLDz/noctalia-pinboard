@@ -132,7 +132,7 @@ function M.quarantine(st, s, contents)
   st.skipOrphans = true
   s.corrupt = true
   st:expectUnlisted()
-  st:queueBackup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents, true)
+  st:queueBackup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents)
   st:flushBackups()
 end
 

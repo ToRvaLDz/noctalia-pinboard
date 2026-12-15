@@ -584,6 +584,19 @@ T.test("an earlier copy of pins.json.v1 that cannot be read is not replaced", fu
   T.eq({ nc.fs[V1_KEPT], nc.fs[V1_KEPT .. "-2"] }, { "an earlier one", bytes })
 end)
 
+T.test("two damages in the same millisecond keep both copies", function()
+  local nc = F.legacy({ F.text(A, "alpha") })
+  badRecord(nc, A)
+  local bytes = nc.fs[INDEX]
+  F.start(nc)
+  for _ = 1, 2 do
+    nc.fs[INDEX] = "{"
+    F.start(nc)
+  end
+  local copy = D .. "/pins.json.corrupt-1765700000000"
+  T.eq({ nc.fs[copy], nc.fs[copy .. "-2"], nc.fs[copy .. "-3"] }, { bytes, "{", nil })
+end)
+
 T.test("a record that is bad while the store still is version 1 keeps the original bytes", function()
   local nc = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })
   badRecord(nc, B)
