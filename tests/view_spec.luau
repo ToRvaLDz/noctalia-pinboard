@@ -84,6 +84,33 @@ T.test("preview does not raise on invalid UTF-8", function()
   T.eq(#view.preview(string.rep("\x80", 900)) <= 500 + #ELLIPSIS, true)
 end)
 
+-- The summary stored in the index: flat, at most 300 bytes, always valid UTF-8.
+
+T.test("summaryPreview of a short text is its flat preview", function()
+  T.eq(view.summaryPreview("  one\r\n\ttwo"), "one two")
+  T.eq(view.summaryPreview(""), "")
+  T.eq(view.summaryPreview(string.rep("a", 300)), string.rep("a", 300))
+end)
+
+T.test("summaryPreview cuts at 300 bytes, the ellipsis included", function()
+  T.eq(view.summaryPreview(string.rep("a", 301)), string.rep("a", 297) .. ELLIPSIS)
+  T.eq(#view.summaryPreview(string.rep("a", 1048576)), 300)
+end)
+
+T.test("summaryPreview never splits a character", function()
+  local grin = "\u{1F600}"
+  for lead = 0, 3 do
+    local out = view.summaryPreview(string.rep("a", lead) .. string.rep(grin, 200))
+    T.truthy(utf8.len(out) ~= nil, "valid UTF-8 after " .. lead)
+    T.truthy(#out <= 300 and #out > 300 - 4, "close to 300 bytes, got " .. #out)
+  end
+  T.eq(view.summaryPreview(string.rep(grin, 200)), string.rep(grin, 74) .. ELLIPSIS)
+end)
+
+T.test("summaryPreview turns control bytes into spaces and keeps everything else", function()
+  T.eq(view.summaryPreview("a\0b\1c\27d\127e"), "a b c d e")
+  T.eq(view.summaryPreview("caff\u{e8} \u{65E5}\u{672C} \"q\" \\"), "caff\u{e8} \u{65E5}\u{672C} \"q\" \\")
+end)
 
 local function text(id, s)
   return { id = id, kind = "text", text = s, created = 1 }

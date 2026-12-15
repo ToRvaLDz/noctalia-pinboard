@@ -148,13 +148,20 @@ function M.imageLimitBytes(setting)
   return mb * MIB
 end
 
--- Shared by the temp-file path and the clipboardText() fallback.
+-- The one rule of what can be pinned as a text. The size comes first, so no
+-- scan runs over more than the limit. The anchored `^%s*` walks a blank text in
+-- one match; `%S` would start a match, and call the host's interrupt hook, at
+-- every byte (146 ms for 1 MiB).
 function M.acceptText(s)
-  if s == nil or not s:find("%S") then
+  if s == nil then
     return "empty"
   end
   if #s > M.MAX_TEXT_BYTES then
     return "too_large"
+  end
+  local _, blank = s:find("^%s*")
+  if blank == #s then
+    return "empty"
   end
   if utf8.len(s) == nil then
     return "not_utf8"

@@ -8,8 +8,8 @@ local M = {}
 M.PREVIEW_MAX_CHARS = 500
 local ELLIPSIS = "…"
 
--- The previews run no Lua pattern over the shown text (only the `%S` that finds
--- where it starts), and every other search is a plain find
+-- The previews run no Lua pattern over the shown text (only the anchored `^%s*`
+-- that finds where it starts), and every other search is a plain find
 -- (`string.find(s, x, 1, true)`): on the host each pattern step calls the
 -- interrupt hook that enforces the 25 ms callback budget, so a gsub over 100
 -- rows costs milliseconds even when nothing matches, while a plain find is one
@@ -36,8 +36,9 @@ end
 -- copied, so a 1 MiB text never reaches a label), CRLF becomes LF and tabs
 -- become spaces.
 function M.preview(text)
-  local first = text:find("%S")
-  if first == nil then
+  local _, blank = text:find("^%s*")
+  local first = blank + 1
+  if first > #text then
     return ""
   end
   -- utf8.offset raises when `first` is a continuation byte; stored pins are
@@ -120,6 +121,29 @@ function M.flatPreview(text)
     end
   end
   return replaceAll(flat, "\n", " ")
+end
+
+-- The summary of a text in the index and in the snapshot: its flat preview in
+-- at most SUMMARY_BYTES bytes, the ellipsis included, cut between characters.
+-- A control byte becomes a space (in JSON it would take six bytes). The text
+-- must be valid UTF-8, and then the summary is too: state.set raises on a
+-- string that is not.
+M.SUMMARY_BYTES = 300
+
+function M.summaryPreview(text)
+  local flat = M.flatPreview(text)
+  if #flat > M.SUMMARY_BYTES then
+    local cut = M.SUMMARY_BYTES - #ELLIPSIS
+    -- the byte after the cut continues a character: that one began earlier
+    while cut > 0 and bit32.band(flat:byte(cut + 1), 0xC0) == 0x80 do
+      cut -= 1
+    end
+    flat = flat:sub(1, cut) .. ELLIPSIS
+  end
+  if flat:find("%c") ~= nil then
+    flat = flat:gsub("%c", " ")
+  end
+  return flat
 end
 
 local function trim(s)

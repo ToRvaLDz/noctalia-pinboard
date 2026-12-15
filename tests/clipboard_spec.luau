@@ -166,6 +166,15 @@ T.test("acceptText caps at exactly 1 MiB", function()
   T.eq(clip.MAX_TEXT_BYTES, MIB)
 end)
 
+T.test("acceptText finds one letter behind a long blank start, and a blank text of the full size empty", function()
+  T.eq(clip.acceptText(string.rep(" \n", MIB / 2 - 1) .. "x"), "ok")
+  T.eq(clip.acceptText(string.rep(" ", MIB)), "empty")
+end)
+
+T.test("acceptText looks at the size first: no scan of a text over the limit, blank or not", function()
+  T.eq(clip.acceptText(string.rep(" ", MIB + 1)), "too_large")
+end)
+
 T.test("acceptText accepts valid UTF-8 and rejects invalid bytes", function()
   T.eq(clip.acceptText("caffè ✓"), "ok")
   T.eq(clip.acceptText("line\n"), "ok")
