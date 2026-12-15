@@ -36,22 +36,12 @@ T.test("open: a click on a card shows loading, then the edit view with the title
   T.eq(back.children[4].props.width, 4, "and 12 px on the right")
 end)
 
-T.test("open: the right click on the card's button opens the menu, whose Open opens the card", function()
+T.test("open: the card's menu opens from its dots, and its Open row opens the card", function()
   local h, _, pnl = boot({ card(A) })
   pnl:rightClick("menu:" .. A)
   h:drain()
-  T.eq(
-    pnl.menuRequest.items,
-    { { id = "open", label = "panel.open" }, { id = "export", label = "panel.export_txt" }, { id = "delete", label = "panel.delete" } }
-  )
-  pnl:menu("open")
-  h:drain()
-  T.truthy(pnl:find("note-card"))
-end)
-
-T.test("open: the left click on the card's button opens the card", function()
-  local h, _, pnl = boot({ card(A) })
-  pnl:click("menu:" .. A)
+  T.eq(pnl.menuRequest, nil, "no native menu")
+  pnl:click("menu-open:" .. A)
   h:drain()
   T.truthy(pnl:find("note-card"))
 end)
@@ -277,9 +267,9 @@ T.test("autosave: Back then Delete sends the save before note-delete", function(
   h:drain()
   pnl:click("note-back")
   h:drain()
-  pnl:rightClick("menu:" .. A)
+  pnl:click("menu:" .. A)
   h:drain()
-  pnl:menu("delete")
+  pnl:click("menu-delete:" .. A)
   h:drain()
   local order = {}
   for _, entry in ipairs(probe.log) do

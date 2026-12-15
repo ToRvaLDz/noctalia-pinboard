@@ -445,11 +445,6 @@ function onFrameTick()
   notesTab.onFrame()
 end
 
--- Context menu of a NoteCard (its menu button's right click).
-function onNoteMenu(actionId, context)
-  notesTab.onMenu(actionId, context)
-end
-
 -- Context menu of a row. The context is checked against the snapshot: the
 -- menu outlives the render that opened it.
 function onPinMenu(actionId, context)

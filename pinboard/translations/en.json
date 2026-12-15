@@ -51,7 +51,6 @@
     "untitled": "Untitled",
     "note_title": "Title",
     "note_body": "Write here",
-    "note_options": "Right-click for options",
     "note_count": {
       "one": "{count} NoteCard",
       "other": "{count} NoteCards"

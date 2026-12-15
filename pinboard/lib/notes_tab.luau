@@ -7,7 +7,7 @@
 -- Everything the host offers arrives in `deps` so the module has no globals:
 --   ui, tr, trp        the host's ui constructors and translators
 --   nc                 state.get/set, nowMs, notifyError
---   panel              panel.openContextMenu, setNeedsFrameTick
+--   panel              setNeedsFrameTick
 --   view, notes, autosave, pins, notesView   the pure libs
 --   sendCmd(action, id, arg) -> seq   a command on pinboard.cmd
 --   render()                          re-render the panel
@@ -19,7 +19,10 @@
 --     input's key and onChange carry that seed, so a late event is ignored;
 --   * a save is set before a command in the same callback (the service sees
 --     them in that order); nothing is written before the first accepted change;
---   * the draft is always within the caps, so every way out can send it.
+--   * the draft is always within the caps, so every way out can send it;
+--   * one NoteCard menu is open at most (menuId), drawn inside its card; it
+--     closes on an action, on its X, on New, on opening a card, on leaving the
+--     tab, on panel close and when its card leaves the published list.
 local M = {}
 
 local SAVE_KEY = "pinboard.note_save"
@@ -50,6 +53,8 @@ function M.new(deps)
   local saveSeq = 0
   local refusal = nil -- why the last "New" was refused, shown in the header
   local ticking = false
+  local menuId = nil -- the card whose menu is open
+  local menuHover = nil -- the menu row under the pointer: "open" | "export" | "delete"
 
   local limits = {
     title = notes.MAX_TITLE_BYTES,
@@ -113,7 +118,14 @@ function M.new(deps)
     flush()
     edit = nil
     openReq = nil
+    menuId = nil
+    menuHover = nil
     syncTicks()
+  end
+
+  local function closeMenu()
+    menuId = nil
+    menuHover = nil
   end
 
   local function request(action, id, isNew)
@@ -136,6 +148,7 @@ function M.new(deps)
   end
 
   local function newCard()
+    closeMenu()
     if openReq ~= nil or edit ~= nil or not canCreate() then
       return
     end
@@ -149,6 +162,7 @@ function M.new(deps)
   end
 
   local function openCard(id)
+    closeMenu()
     if openReq ~= nil or edit ~= nil or summaryOf(id) == nil then
       return
     end
@@ -170,6 +184,9 @@ function M.new(deps)
 
   function tab.onNotes(value)
     published = value
+    if menuId ~= nil and summaryOf(menuId) == nil then
+      closeMenu()
+    end
     if edit ~= nil then
       local summary = summaryOf(edit.state.id)
       if summary ~= nil then
@@ -279,22 +296,27 @@ function M.new(deps)
     tab.leave()
   end
 
+  -- Opens this card's menu, and closes the one that was open.
   local function openMenu(id)
-    panel.openContextMenu({
-      items = {
-        { id = "open", label = tr("panel.open") },
-        { id = "export", label = tr("panel.export_txt") },
-        { id = "delete", label = tr("panel.delete") },
-      },
-      onActivate = "onNoteMenu",
-      context = id,
-    })
+    if summaryOf(id) == nil then
+      return
+    end
+    menuId = id
+    menuHover = nil
+    deps.render()
   end
 
-  -- The menu outlives the render that opened it: the id is checked against
-  -- the published list.
-  function tab.onMenu(actionId, id)
+  local function closeMenuAndRender()
+    closeMenu()
+    deps.render()
+  end
+
+  -- A row of the menu. The id is checked against the published list: the
+  -- row may belong to a render older than the list.
+  local function menuAction(actionId, id)
+    closeMenu()
     if summaryOf(id) == nil then
+      deps.render()
       return
     end
     if actionId == "open" then
@@ -303,6 +325,21 @@ function M.new(deps)
       deps.sendCmd("note-export", id)
     elseif actionId == "delete" then
       deps.sendCmd("note-delete", id)
+    end
+    deps.render()
+  end
+
+  -- The pointer enters ("true") or leaves ("false") a row of the open menu.
+  local function menuRowHover(id, actionId, state)
+    local want = menuHover
+    if state == "true" and menuId == id then
+      want = actionId
+    elseif state ~= "true" and menuId == id and menuHover == actionId then
+      want = nil
+    end
+    if want ~= menuHover then
+      menuHover = want
+      deps.render()
     end
   end
 
@@ -335,7 +372,10 @@ function M.new(deps)
         deps.sendCmd("note-export-all")
       end,
       open = openCard,
-      menu = openMenu,
+      menuOpen = openMenu,
+      menuClose = closeMenuAndRender,
+      action = menuAction,
+      hover = menuRowHover,
       drop = drop,
     }
     local header = deps.notesView.header(kit, model, handlers)
@@ -347,7 +387,13 @@ function M.new(deps)
     elseif model.count == 0 then
       body = deps.notesView.emptyBody(kit)
     else
-      body = deps.notesView.grid(kit, list(), deps.view.bachecaColumns(hasHistory), handlers)
+      body = deps.notesView.grid(
+        kit,
+        list(),
+        deps.view.bachecaColumns(hasHistory),
+        handlers,
+        menuId ~= nil and { id = menuId, hover = menuHover } or nil
+      )
     end
     return { header, body }
   end

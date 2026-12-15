@@ -8,8 +8,9 @@
 -- is a layer: the preset hex with alpha over a surface_container node, because
 -- the host paints one fill per node and a "/alpha" suffix only works on roles.
 -- ui.button has no fill, radius or border props, so the header buttons are rows
--- (as the Fissati tab's pin button is); only the card's menu button is a
--- real ui.button, because only a button gets a right click with a pointer.
+-- (as the Fissati tab's pin button is); only the card's dots and X are real
+-- ui.buttons. The card's menu is drawn inside the card: three rows replace its
+-- title and preview.
 local M = {}
 
 M.DRAG_TYPE = "pinboard-note"
@@ -124,15 +125,49 @@ function M.header(kit, model, h)
   })
 end
 
--- One NoteCard: a drop zone (the surface), the colour layer, the drag source
--- with the title and the preview, and the menu button. The drag source covers
--- its whole area with its own input, so the button is its sibling, as in the
--- Fissati row. h: { open(id), menu(id), drop(payload, id) }.
-local function card(kit, note, h)
+-- The three rows of a card's menu, in order: action, glyph, label key, colour.
+local MENU_ROWS = {
+  { action = "open", glyph = "pencil", text = "panel.open", color = "on_surface" },
+  { action = "export", glyph = "download", text = "panel.export_txt", color = "on_surface" },
+  { action = "delete", glyph = "trash", text = "panel.delete", color = "error" },
+}
+local MENU_ROW_HEIGHT = 28
+local MENU_HOVER_FILL = "on_surface/0.12"
+
+-- The menu drawn in place of the title and the preview: three rows of 28 px.
+-- A row has a fill only while the pointer is on it (a dropped fill goes back to
+-- none, declarative-ui.mdx). h: { action(name, id), hover(id, name, state) }.
+local function menuColumn(kit, id, hovered, h)
+  local ui = kit.ui
+  local rows = {}
+  for i, spec in ipairs(MENU_ROWS) do
+    rows[i] = ui.row({
+      key = "menu-" .. spec.action .. ":" .. id,
+      height = MENU_ROW_HEIGHT,
+      radius = 7,
+      paddingH = 8,
+      gap = 8,
+      align = "center",
+      fill = hovered == spec.action and MENU_HOVER_FILL or nil,
+      onClick = function()
+        h.action(spec.action, id)
+      end,
+      onHover = function(state)
+        h.hover(id, spec.action, state)
+      end,
+    }, {
+      ui.glyph({ name = spec.glyph, size = 15, color = spec.color }),
+      ui.label({ text = kit.tr(spec.text), fontSize = 13, color = spec.color, maxLines = 1 }),
+    })
+  end
+  return ui.column({ flexGrow = 1, align = "stretch" }, rows)
+end
+
+-- The title and the preview, in a drag source that covers them with its input.
+local function summaryColumn(kit, note, h)
   local ui = kit.ui
   local id = note.id
   local titled = note.title ~= ""
-  local fill = kit.notes.colorHex(note.color) .. kit.notes.FILL_ALPHA
   local titleLabel = ui.label({
     text = titled and note.title or kit.tr("panel.untitled"),
     fontSize = 13,
@@ -147,7 +182,7 @@ local function card(kit, note, h)
     color = "on_surface/0.85",
     maxLines = 3,
   })
-  local source = ui.dragSource({
+  return ui.dragSource({
     key = "card:" .. id,
     flexGrow = 1,
     height = M.CARD_HEIGHT - 2 * CARD_PAD_V,
@@ -161,21 +196,54 @@ local function card(kit, note, h)
   }, {
     ui.column({ flexGrow = 1, gap = 4 }, { titleLabel, previewLabel }),
   })
-  local menu = ui.button({
+end
+
+-- The button at the right of the card: dots that open the menu (left or right
+-- click), or an X that closes it. The two have their own keys: a button keeps
+-- its callbacks while its key stays (ui_tree_reconciler.cpp:2142-2155). No
+-- tooltip: the host's tooltip covered the menu.
+local function menuButton(kit, id, isOpen, h)
+  if isOpen then
+    return kit.ui.button({
+      key = "close:" .. id,
+      glyph = "x",
+      glyphSize = 14,
+      variant = "ghost",
+      width = 22,
+      height = 18,
+      onClick = h.menuClose,
+    })
+  end
+  return kit.ui.button({
     key = "menu:" .. id,
     glyph = "dots-vertical",
     glyphSize = 14,
     variant = "ghost",
     width = 22,
     height = 18,
-    tooltip = kit.tr("panel.note_options"),
     onClick = function()
-      h.open(id)
+      h.menuOpen(id)
     end,
     onRightClick = function()
-      h.menu(id)
+      h.menuOpen(id)
     end,
   })
+end
+
+-- One NoteCard: a drop zone (the surface), the colour layer, the content and the
+-- menu button. The content is the drag source with the title and the preview,
+-- or, while the card's menu is open, the three menu rows (and the face is no
+-- longer a click target, so the padding does not open the card). The drag
+-- source covers its whole area with its own input, so the button is its
+-- sibling, as in the Fissati row. The drop zone stays either way.
+-- h: { open(id), menuOpen(id), menuClose(), action(name, id),
+--      hover(id, name, state), drop(payload, id) }; menu: { id, hover } or nil.
+local function card(kit, note, h, menu)
+  local ui = kit.ui
+  local id = note.id
+  local isOpen = menu ~= nil and menu.id == id
+  local fill = kit.notes.colorHex(note.color) .. kit.notes.FILL_ALPHA
+  local content = isOpen and menuColumn(kit, id, menu.hover, h) or summaryColumn(kit, note, h)
   return ui.dropZone({
     key = "drop:" .. id,
     flexGrow = 1,
@@ -197,10 +265,10 @@ local function card(kit, note, h)
       paddingV = CARD_PAD_V,
       gap = 4,
       align = "start",
-      onClick = function()
+      onClick = (not isOpen) and function()
         h.open(id)
-      end,
-    }, { source, menu }),
+      end or nil,
+    }, { content, menuButton(kit, id, isOpen, h) }),
   })
 end
 
@@ -219,11 +287,11 @@ local function gridRow(kit, cells, columns, index)
   return ui.row({ key = "nrow:" .. index, height = M.ROW_HEIGHT, gap = M.GRID_GAP, align = "start" }, children)
 end
 
--- notes: the published list in order. h as for card plus nothing else.
-function M.grid(kit, notes, columns, h)
+-- notes: the published list in order. h and menu as for card.
+function M.grid(kit, notes, columns, h, menu)
   local cards = {}
   for i, note in ipairs(notes) do
-    cards[i] = card(kit, note, h)
+    cards[i] = card(kit, note, h, menu)
   end
   local rows = {}
   for index, cells in ipairs(kit.view.gridRows(cards, columns)) do
