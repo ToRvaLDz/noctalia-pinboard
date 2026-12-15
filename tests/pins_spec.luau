@@ -260,6 +260,11 @@ T.test("parseCommand accepts note-export-all and ignores id and arg", function()
   T.eq(pins.parseCommand("note-export-all", "../x", 3), { action = "note-export-all" })
 end)
 
+T.test("parseCommand accepts note-from-selection and ignores id and arg", function()
+  T.eq(pins.parseCommand("note-from-selection"), { action = "note-from-selection" })
+  T.eq(pins.parseCommand("note-from-selection", "../x", 3), { action = "note-from-selection" })
+end)
+
 T.test("parseCommand ignores id and arg for pin and dump", function()
   T.eq(pins.parseCommand("pin", A, "x"), { action = "pin" })
   T.eq(pins.parseCommand("dump", "x", 3), { action = "dump" })

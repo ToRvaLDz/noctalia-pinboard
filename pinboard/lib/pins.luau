@@ -321,7 +321,7 @@ end
 -- The single strict parser, shared by IPC (after splitPayload) and the
 -- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
 function M.parseCommand(action, id, arg)
-  if action == "pin" or action == "dump" or action == "note-export-all" then
+  if action == "pin" or action == "dump" or action == "note-export-all" or action == "note-from-selection" then
     return { action = action }
   elseif action == "move" or action == "note-move" then
     return parseMove(action, id, arg)
