@@ -11,13 +11,16 @@
 --
 -- Every faked rule is read from noctalia-v5 at tag v5.7.0 and cited as
 -- <file>:<line> (git -C noctalia-v5 show v5.7.0:<file>); a host upgrade means
--- rechecking the cited lines. Where the fake differs from the host on purpose
--- the comment says so. What it does not model: real thread interleaving, the
--- 64-event mailbox, coalescing of calls other than `update`, the 25 ms call
--- budget itself (h:opsPerCallback only groups the file calls per callback) and
--- the unhealthy state, the per-host cap on async file reads
--- (luau_host.cpp:75, 2900), and what a killed process left behind (a spec scripts
--- that through the runner's effects).
+-- rechecking the cited lines. The exception is the clipboard history, which
+-- v5.7.0 does not have: its rules cite [API], the local branch commit
+-- e0863556c of noctalia-clipboard-history (5.8.0 plus three commits). Where
+-- the fake differs from the host on purpose the comment says so. What it does
+-- not model: real thread interleaving, the 64-event mailbox, coalescing of
+-- calls other than `update`, the 25 ms call budget itself (h:opsPerCallback
+-- only groups the file calls per callback) and the unhealthy state, the accept
+-- throttle of update(), time zones and locales (formatTime is UTC and C
+-- locale), and what a killed process left behind (a spec scripts that through
+-- the runner's effects).
 local FakeNc = require("./fake_nc")
 local Json = require("./fake_json")
 local FakeUi = require("./fake_ui")
@@ -53,9 +56,48 @@ local STD = {
   "bit32", "coroutine", "buffer",
 }
 
--- noctalia members that read as nil on purpose. clipboardHistory is not a
--- v5.7.0 binding; the history pane (#20) treats nil as "unavailable".
-local NIL_MEMBERS = { clipboardHistory = true }
+-- The per-runtime cap on async reads, shared by readFileAsync and
+-- clipboardEntryText; a slot frees when its callback runs (luau_host.cpp:75,
+-- 2900, 3556-3560; [API] luau_host.cpp:74, 4054-4061).
+local MAX_ASYNC_FILE_READS = 4
+
+-- A panel's update() timer: plugin_panel.cpp:33.
+local SECOND_TICK_MS = 1000
+
+-- The clipboard history ([API] luau_host.cpp:1071-1130; the four error strings
+-- script_runtime.cpp:239-262; the 200-byte preview clipboard_service.cpp:49,
+-- 2210-2238 at v5.7.0, unchanged on the branch).
+local PREVIEW_BYTES = 200
+local HISTORY_ERRORS = {
+  disabled = "clipboard history is disabled",
+  missing = "no such clipboard entry",
+  image = "clipboard entry is an image",
+  unreadable = "cannot read clipboard entry",
+}
+
+-- buildTextPreview: the longest run of whole UTF-8 sequences within 200 bytes,
+-- with line breaks and tabs turned into spaces.
+local function previewOf(text)
+  local limit = math.min(#text, PREVIEW_BYTES)
+  local safe, i = 0, 1
+  while i <= limit do
+    local b = text:byte(i)
+    local len = 1
+    if b >= 0xF0 and b < 0xF8 then
+      len = 4
+    elseif b >= 0xE0 and b < 0xF0 then
+      len = 3
+    elseif b >= 0xC0 and b < 0xE0 then
+      len = 2
+    end
+    if i - 1 + len > limit then
+      break
+    end
+    safe = i - 1 + len
+    i += len
+  end
+  return (text:sub(1, safe):gsub("[\n\r\t]", " "))
+end
 
 local RESULT_DEFAULTS = {
   exitCode = 0,
@@ -150,6 +192,13 @@ function M.new(entries)
     warnings = {},
     violations = {}, -- host contract errors, re-raised by the next drain
     clipboardOk = true,
+    -- the history API: { kind = "missing" } (both functions read as nil, the
+    -- default), { kind = "disabled" } (clipboardHistory() returns nil) or
+    -- { kind = "list", entries }, see setHistory
+    history = { kind = "missing" },
+    holdReads = false, -- hold the answers of clipboardEntryText, see holdEntryReads
+    heldReads = {}, -- { rt, hostId, deliver } in call order
+    timeFormat = "{:%H:%M}", -- what noctalia.timeFormat() answers
     dataDir = "/data/torvaldz/pinboard",
     -- plugin.toml [[setting]] defaults
     settings = { max_image_mb = 10, export_dir = "~/Documents/Pinboard" },
@@ -199,6 +248,20 @@ function Runtime:post(fn, opts)
   })
 end
 
+-- The panel's second timer (plugin_panel.cpp:265, 278, 347-357, 386-390): it
+-- runs only while the panel is open and asked for ticks with
+-- panel.setWantsSecondTicks, starts when the panel opens or the flag is set,
+-- and stops on close. restart: the flag was just set, which starts the timer
+-- over (startRepeating).
+function Runtime:_syncSecondTicks(restart)
+  local on = self.wantsSecondTicks and self.isOpen
+  if not on then
+    self.secondTickAt = nil
+  elseif restart or self.secondTickAt == nil then
+    self.secondTickAt = self.h.nc.time + SECOND_TICK_MS
+  end
+end
+
 -- A panel close is a request; the panel closes after the call and onClose is
 -- enqueued next (plugin_bindings.cpp:700-704, plugin_panel.cpp:283-286).
 function Runtime:_applyClose()
@@ -208,6 +271,7 @@ function Runtime:_applyClose()
   self.closeRequested = false
   if self.isOpen then
     self.isOpen = false
+    self:_syncSecondTicks(false)
     self:post(function()
       local onClose = self.env.onClose
       if type(onClose) == "function" then
@@ -289,6 +353,7 @@ function Runtime:open(context)
   self.isOpen = true
   self.openGen += 1
   self.openContext = given
+  self:_syncSecondTicks(true)
   self:post(function()
     local onOpen = self.env.onOpen
     if type(onOpen) == "function" then
@@ -708,6 +773,9 @@ function M:_nextDue(limit)
     if rt.interval ~= nil then
       consider(rt.nextTick)
     end
+    if rt.secondTickAt ~= nil then
+      consider(rt.secondTickAt)
+    end
   end
   for _, proc in ipairs(self.procs) do
     if proc.kind == "hang" and not proc.ready then
@@ -718,8 +786,8 @@ function M:_nextDue(limit)
 end
 
 -- Moves the clock to now + ms, one due moment at a time: a tick at every whole
--- multiple of a runtime's interval (counted from when it was set), or a process
--- deadline. At each moment it enqueues update() for the ticking runtimes, ends
+-- multiple of a runtime's interval (counted from when it was set), a panel's
+-- second tick (every 1000 ms from its open), or a process deadline. At each moment it enqueues update() for the ticking runtimes, ends
 -- the due hangs and drains, so callbacks see nowMs at that moment.
 function M:advance(ms)
   local target = self.nc.time + ms
@@ -732,6 +800,10 @@ function M:advance(ms)
     for _, rt in ipairs(self.order) do
       if rt.interval ~= nil and rt.nextTick == at then
         rt.nextTick += rt.interval
+        rt:tick()
+      end
+      if rt.secondTickAt == at then
+        rt.secondTickAt += SECOND_TICK_MS
         rt:tick()
       end
     end
@@ -865,6 +937,226 @@ function M:_removeWatchers(rt)
 end
 
 -- Load, start and reload -----------------------------------------------
+
+-- Clipboard history ([API] = noctalia-clipboard-history e0863556c) ----------
+
+-- The history is missing (the default: both functions read as nil, a host
+-- without the API), disabled (the functions exist, clipboardHistory() returns
+-- nil and every read fails with "clipboard history is disabled"), or a list.
+-- An entry is { id, text } or { id, image = true, size?, mime? }, plus
+-- pinned?, at? (capturedAtMs, the clock by default) and unreadable? (its
+-- decrypt fails). The list is in the order the API answers: the spec writes
+-- it as the host would, Bloccata entries first.
+function M:historyMissing()
+  self.history = { kind = "missing" }
+end
+
+function M:historyDisabled()
+  self.history = { kind = "disabled" }
+end
+
+function M:setHistory(entries)
+  local seen = {}
+  for i, entry in ipairs(entries) do
+    if type(entry.id) ~= "string" or entry.id == "" or seen[entry.id] then
+      error("setHistory: entry " .. i .. " needs a unique non-empty id", 2)
+    end
+    seen[entry.id] = true
+    if entry.image ~= true and type(entry.text) ~= "string" then
+      error("setHistory: entry " .. entry.id .. " needs a text or image = true", 2)
+    end
+  end
+  local copy = {}
+  for i, entry in ipairs(entries) do
+    copy[i] = copyMap(entry)
+  end
+  self.history = { kind = "list", entries = copy }
+end
+
+-- Keeps the answers of clipboardEntryText until h:releaseEntryReads, so a spec
+-- can let other events run first. A held read keeps its slot.
+function M:holdEntryReads(on)
+  self.holdReads = on ~= false
+end
+
+function M:heldEntryReads()
+  return #self.heldReads
+end
+
+-- Delivers the oldest `count` held answers (all by default): each is enqueued
+-- like any callback and runs on the next drain, against the history as it is
+-- then.
+function M:releaseEntryReads(count)
+  local n = count or #self.heldReads
+  if n > #self.heldReads then
+    error("releaseEntryReads: only " .. #self.heldReads .. " reads are held", 2)
+  end
+  for _ = 1, n do
+    local held = table.remove(self.heldReads, 1)
+    held.rt:post(held.deliver, { hostId = held.hostId })
+  end
+end
+
+-- [API] luau_host.cpp:1078-1101.
+local function historyList(h)
+  if h.history.kind ~= "list" then
+    return nil
+  end
+  local out = {}
+  for i, entry in ipairs(h.history.entries) do
+    local isImage = entry.image == true
+    out[i] = {
+      id = entry.id,
+      mimeType = entry.mime or (isImage and "image/png" or "text/plain"),
+      preview = isImage and "" or previewOf(entry.text),
+      byteSize = isImage and (entry.size or 0) or #entry.text,
+      capturedAtMs = entry.at or h.nc.time,
+      isImage = isImage,
+      pinned = entry.pinned == true,
+    }
+  end
+  return out
+end
+
+-- The side effect of a read, as the host's main thread answers it
+-- ([API] script_runtime.cpp:239-262): (text, nil) or (nil, error).
+local function historyAnswer(h, id)
+  if h.history.kind ~= "list" then
+    return nil, HISTORY_ERRORS.disabled
+  end
+  for _, entry in ipairs(h.history.entries) do
+    if entry.id == id then
+      if entry.image == true then
+        return nil, HISTORY_ERRORS.image
+      elseif entry.unreadable == true then
+        return nil, HISTORY_ERRORS.unreadable
+      end
+      return entry.text, nil
+    end
+  end
+  return nil, HISTORY_ERRORS.missing
+end
+
+-- [API] luau_host.cpp:1103-1130. An empty id raises; the call returns false
+-- when the runtime already has 4 reads outstanding (the cap readFileAsync
+-- shares). The answer reaches the callback through the mailbox, like a file read.
+function M:_historyBindings(rt, hostId)
+  local h = self
+  return {
+    clipboardHistory = function()
+      return historyList(h)
+    end,
+    clipboardEntryText = function(id, cb)
+      if type(id) ~= "string" then
+        violation(h, "bad argument #1 to 'clipboardEntryText' (string expected)")
+      elseif id == "" then
+        violation(h, "bad argument #1 to 'clipboardEntryText' (expected a non-empty clipboard entry id)")
+      elseif type(cb) ~= "function" then
+        violation(h, "bad argument #2 to 'clipboardEntryText' (function expected)")
+      end
+      local counted = hostId == rt.hostId
+      if counted and rt.fileReads >= MAX_ASYNC_FILE_READS then
+        return false
+      end
+      if counted then
+        rt.fileReads += 1
+      end
+      local function deliver()
+        if counted then
+          rt.fileReads -= 1
+        end
+        local text, err = historyAnswer(h, id)
+        if text ~= nil then
+          cb(text, nil)
+        else
+          cb(nil, err)
+        end
+      end
+      if h.holdReads then
+        table.insert(h.heldReads, { rt = rt, hostId = hostId, deliver = deliver })
+      else
+        rt:post(deliver, { hostId = hostId })
+      end
+      return true
+    end,
+  }
+end
+
+-- noctalia.formatTime (luau_host.cpp:1110-1137 over time_format.cpp:405-418,
+-- 119-132, 202-263). Only strftime-style patterns are modelled, plain or inside
+-- "{:...}" fields, and only the specifiers below: anything else raises, so a
+-- plugin that picks a pattern the fake cannot check is noticed. Unlike the host
+-- it is UTC and the C locale (the harness has no zone).
+local STRFTIME_SPECS = { H = true, M = true, S = true, d = true, m = true, b = true, B = true, Y = true, y = true, a = true, A = true, I = true, p = true }
+
+local function strftimeUtc(h, spec, seconds)
+  local out, i = {}, 1
+  while i <= #spec do
+    local c = spec:sub(i, i)
+    if c ~= "%" or i == #spec then
+      table.insert(out, c)
+      i += 1
+    else
+      local nextChar = spec:sub(i + 1, i + 1)
+      local flag = nil
+      if nextChar == "-" and i + 2 <= #spec then
+        flag = "-"
+        nextChar = spec:sub(i + 2, i + 2)
+      end
+      local width = flag == "-" and 3 or 2
+      if nextChar == "%" and flag == nil then
+        table.insert(out, "%")
+      elseif nextChar == "e" and flag == nil then
+        table.insert(out, string.format("%2d", os.date("!*t", seconds).day))
+      elseif flag == "-" and (nextChar == "d" or nextChar == "H" or nextChar == "m" or nextChar == "I") then
+        local t = os.date("!*t", seconds)
+        local value = ({ d = t.day, H = t.hour, m = t.month, I = (t.hour + 11) % 12 + 1 })[nextChar]
+        table.insert(out, tostring(value))
+      elseif flag == nil and STRFTIME_SPECS[nextChar] then
+        table.insert(out, os.date("!%" .. nextChar, seconds))
+      else
+        violation(h, "formatTime: the fake does not model %" .. (flag or "") .. nextChar)
+      end
+      i += width
+    end
+  end
+  return table.concat(out)
+end
+
+local function formatUtc(h, pattern, seconds)
+  local fmt = pattern:gsub("\\n", "\n")
+  if fmt == "" then
+    return ""
+  end
+  local usesCompat = fmt:find("%-", 1, true) ~= nil or (fmt:find("%", 1, true) ~= nil and (fmt:find("{", 1, true) == nil or fmt:find("{:", 1, true) ~= nil))
+  if not usesCompat then
+    violation(h, "formatTime: the fake models only strftime-style patterns")
+  end
+  if fmt:find("{", 1, true) == nil then
+    return strftimeUtc(h, fmt, seconds)
+  end
+  local out, i = {}, 1
+  while i <= #fmt do
+    local two = fmt:sub(i, i + 1)
+    if two == "{{" or two == "}}" then
+      table.insert(out, fmt:sub(i, i))
+      i += 2
+    elseif fmt:sub(i, i) ~= "{" then
+      table.insert(out, fmt:sub(i, i))
+      i += 1
+    else
+      local close = fmt:find("}", i + 1, true)
+      local colon = close ~= nil and fmt:find(":", i + 1, true) or nil
+      local percent = colon ~= nil and fmt:find("%", colon + 1, true) or nil
+      if close == nil or colon == nil or colon > close or percent == nil or percent > close then
+        violation(h, "formatTime: the fake models only {:%...} fields")
+      end
+      table.insert(out, strftimeUtc(h, fmt:sub(percent, close - 1), seconds))
+      i = close + 1
+    end
+  end
+  return table.concat(out)
+end
 
 -- Everything an entry can call. Each VM gets its own table, built for its own
 -- hostId; the strict metatable makes any member that is not faked raise.
@@ -1026,11 +1318,24 @@ function M:_bindings(rt, hostId)
     return out, nil
   end
   -- luau_host.cpp:1352, 2899-2930, 3550-3575: delivered through the mailbox.
+  -- At most MAX_ASYNC_FILE_READS are outstanding per runtime (2900), shared with
+  -- clipboardEntryText; false when full. The slot frees when the callback runs.
   nc.readFileAsync = function(path, cb)
     if type(path) ~= "string" or type(cb) ~= "function" then
       violation(h, "bad argument to 'readFileAsync' (string, function expected)")
     end
+    -- a call from a VM that was reloaded away is never delivered and holds no slot
+    local counted = hostId == rt.hostId
+    if counted and rt.fileReads >= MAX_ASYNC_FILE_READS then
+      return false
+    end
+    if counted then
+      rt.fileReads += 1
+    end
     rt:post(function()
+      if counted then
+        rt.fileReads -= 1
+      end
       local contents, err = h.nc.readFile(path)
       cb(contents, err)
     end, { hostId = hostId })
@@ -1153,6 +1458,24 @@ function M:_bindings(rt, hostId)
   nc.nowMs = function() -- luau_host.cpp:630
     return h.nc.time
   end
+  -- luau_host.cpp:1110-1137: unix seconds (the current time when nil), and an
+  -- optional zone name, which the fake does not model. timeFormat answers the
+  -- shell's clock pattern, "{:%H:%M}" by default (1139-1147).
+  nc.formatTime = function(pattern, seconds, zone)
+    if type(pattern) ~= "string" then
+      violation(h, "bad argument #1 to 'formatTime' (string expected)")
+    end
+    if seconds ~= nil and (type(seconds) ~= "number" or seconds ~= seconds or math.abs(seconds) == math.huge) then
+      violation(h, "bad argument #2 to 'formatTime' (expected finite unix timestamp)")
+    end
+    if zone ~= nil and zone ~= "" and zone ~= "UTC" then
+      violation(h, "formatTime: the fake models only UTC")
+    end
+    return formatUtc(h, pattern, math.floor((seconds or h.nc.time / 1000)))
+  end
+  nc.timeFormat = function()
+    return h.timeFormat ~= "" and h.timeFormat or "{:%H:%M}"
+  end
   nc.clipboardText = function() -- luau_host.cpp:1077
     return h.nc.clipboard
   end
@@ -1169,9 +1492,16 @@ function M:_bindings(rt, hostId)
     end,
   }
   -- luau_host.cpp:1166-1172; the tick counts from when the interval is set.
+  -- Stricter than the host on purpose in a panel: a panel host never reads the
+  -- interval and ticks only after panel.setWantsSecondTicks, on a 1000 ms timer
+  -- (plugin_panel.cpp:347-357; script_runtime.cpp:306, 500-503), so a panel
+  -- that relied on it would pass here on a mechanism the host lacks.
   nc.setUpdateInterval = function(ms)
     if type(ms) ~= "number" then
       violation(h, "bad argument #1 to 'setUpdateInterval' (number expected)")
+    end
+    if rt.entry.kind == "panel" then
+      violation(h, "setUpdateInterval does nothing in a panel: use panel.setWantsSecondTicks")
     end
     if hostId ~= rt.hostId then
       return
@@ -1184,10 +1514,16 @@ function M:_bindings(rt, hostId)
     end
   end
 
+  -- The history API exists only on a host that has it: while the history is
+  -- missing both members read as nil, and a script detects them at call time.
+  local history = h:_historyBindings(rt, hostId)
   return setmetatable(nc, {
     __index = function(_, member)
-      if NIL_MEMBERS[member] then
-        return nil
+      if member == "clipboardHistory" or member == "clipboardEntryText" then
+        if h.history.kind == "missing" then
+          return nil
+        end
+        return history[member]
       end
       violation(h, "unfaked host call noctalia." .. tostring(member))
     end,
@@ -1211,6 +1547,13 @@ function M:_panelBindings(rt)
     -- plugin_bindings.cpp:672-676, 866: the flag; ticks only reach an open panel.
     setNeedsFrameTick = function(needs)
       rt.needsFrameTick = needs ~= nil and needs ~= false
+    end,
+    -- plugin_bindings.cpp:662-668, 865; plugin_panel.cpp:347-357, 386-390. The
+    -- host applies the flag after the callback returns; the fake applies it at
+    -- the call, which a spec cannot tell apart.
+    setWantsSecondTicks = function(wants)
+      rt.wantsSecondTicks = wants ~= nil and wants ~= false
+      rt:_syncSecondTicks(true)
     end,
   }
 end
@@ -1340,6 +1683,10 @@ function M:_load(rt)
   rt.pending = 0
   rt.interval, rt.nextTick = nil, nil
   rt.updateQueued = false
+  -- a new VM has no pending reads, and a hot reload resets the tick opt-in
+  -- (plugin_panel.cpp:562-572); the script declares it again when it loads
+  rt.fileReads = 0
+  rt.wantsSecondTicks, rt.secondTickAt = false, nil
   rt.ui = nil
   local env = {}
   for _, name in ipairs(STD) do

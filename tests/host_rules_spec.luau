@@ -1111,10 +1111,11 @@ T.test("the small bindings: commandExists, clipboardText, nowMs, json", function
   T.truthy(err)
 end)
 
-T.test("an unknown member raises, except clipboardHistory which reads as nil", function()
+T.test("an unknown member raises, except the history API which reads as nil while missing", function()
   local h = mk({ a = "" })
   local nc = h:start("a").nc
   T.eq(nc.clipboardHistory, nil)
+  T.eq(nc.clipboardEntryText, nil)
   expectViolation(h, function()
     return nc.notAHostMember
   end, "unfaked host call noctalia.notAHostMember")
@@ -1682,6 +1683,228 @@ T.test("state: a set made inside a callback is queued behind what is already wai
   a.nc.state.set("cmd", { n = 1 })
   h:drain()
   T.eq(seen, { "save 1", "cmd 1", "cmd 9" })
+end)
+
+-- Clipboard history, second ticks and time ([API] e0863556c) ---------------
+
+local function listed(h)
+  h:setHistory({
+    { id = "p1", text = "locked", pinned = true, at = 5000 },
+    { id = "t1", text = "line one\nline\ttwo\r" },
+    { id = "i1", image = true, size = 1234, mime = "image/webp" },
+    { id = "bad", text = "x", unreadable = true },
+  })
+end
+
+T.test("history: missing, disabled and a list are three states", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq({ nc.clipboardHistory, nc.clipboardEntryText }, {})
+  h:historyDisabled()
+  T.eq(type(nc.clipboardHistory), "function")
+  T.eq(nc.clipboardHistory(), nil)
+  listed(h)
+  local list = nc.clipboardHistory()
+  T.eq(#list, 4)
+  T.eq(list[1], { id = "p1", mimeType = "text/plain", preview = "locked", byteSize = 6, capturedAtMs = 5000, isImage = false, pinned = true })
+  T.eq(list[2].preview, "line one line two ")
+  T.eq(list[2].capturedAtMs, h.nc.time)
+  T.eq(list[3], { id = "i1", mimeType = "image/webp", preview = "", byteSize = 1234, capturedAtMs = h.nc.time, isImage = true, pinned = false })
+  h:historyMissing()
+  T.eq(nc.clipboardHistory, nil)
+end)
+
+T.test("history: the preview is 200 bytes cut on a whole UTF-8 sequence", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  h:setHistory({ { id = "a", text = string.rep("x", 300) }, { id = "b", text = string.rep("x", 199) .. "é" } })
+  local list = nc.clipboardHistory()
+  T.eq(#list[1].preview, 200)
+  T.eq(list[2].preview, string.rep("x", 199))
+  T.eq(list[2].byteSize, 201)
+end)
+
+T.test("history: clipboardEntryText answers through the mailbox with the four errors", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  listed(h)
+  local got = {}
+  for _, id in ipairs({ "t1", "i1", "bad", "nope" }) do
+    T.truthy(nc.clipboardEntryText(id, function(text, err)
+      table.insert(got, { id, text, err })
+    end))
+  end
+  T.eq(got, {})
+  h:drain()
+  T.eq(got, {
+    { "t1", "line one\nline\ttwo\r" },
+    { "i1", nil, "clipboard entry is an image" },
+    { "bad", nil, "cannot read clipboard entry" },
+    { "nope", nil, "no such clipboard entry" },
+  })
+  h:historyDisabled()
+  nc.clipboardEntryText("t1", function(text, err)
+    got = { text, err }
+  end)
+  h:drain()
+  T.eq(got, { nil, "clipboard history is disabled" })
+end)
+
+T.test("history: an empty or non-string id and a non-function callback raise", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  listed(h)
+  expectViolation(h, function()
+    nc.clipboardEntryText("", function() end)
+  end, "non-empty clipboard entry id")
+  expectViolation(h, function()
+    nc.clipboardEntryText(5, function() end)
+  end, "string expected")
+  expectViolation(h, function()
+    nc.clipboardEntryText("t1", nil)
+  end, "function expected")
+end)
+
+T.test("history: held reads wait for a release and see the history as it is then", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  listed(h)
+  h:holdEntryReads(true)
+  local got = {}
+  nc.clipboardEntryText("t1", function(text, err)
+    table.insert(got, { text, err })
+  end)
+  nc.clipboardEntryText("p1", function(text, err)
+    table.insert(got, { text, err })
+  end)
+  h:drain()
+  T.eq({ got, h:heldEntryReads() }, { {}, 2 })
+  h:setHistory({ { id = "p1", text = "locked" } })
+  h:releaseEntryReads(1)
+  h:drain()
+  T.eq(got, { { nil, "no such clipboard entry" } })
+  h:releaseEntryReads()
+  h:drain()
+  T.eq({ got[2], h:heldEntryReads() }, { { "locked" }, 0 })
+end)
+
+T.test("history: 4 reads are outstanding at most, shared with readFileAsync, and a slot frees when its callback runs", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  listed(h)
+  h:putFile("/d/f", "x")
+  local noop = function() end
+  T.truthy(nc.clipboardEntryText("t1", noop))
+  T.truthy(nc.clipboardEntryText("t1", noop))
+  T.truthy(nc.readFileAsync("/d/f", noop))
+  T.truthy(nc.clipboardEntryText("t1", noop))
+  T.eq(nc.clipboardEntryText("t1", noop), false)
+  T.eq(nc.readFileAsync("/d/f", noop), false)
+  h:drain()
+  T.truthy(nc.readFileAsync("/d/f", noop), "the slots are free again")
+  local refused = nil
+  h:drain()
+  nc.clipboardEntryText("t1", function()
+    refused = nc.clipboardEntryText("t1", noop)
+  end)
+  h:drain()
+  T.eq(refused, true, "the slot frees before the callback body runs")
+end)
+
+T.test("history: a held read keeps its slot until released, and a reload frees them", function()
+  local h = mk({ a = { src = "", kind = "panel" } })
+  local a = h:start("a")
+  listed(h)
+  h:holdEntryReads(true)
+  for _ = 1, 4 do
+    T.truthy(a.nc.clipboardEntryText("t1", function() end))
+  end
+  T.eq(a.nc.clipboardEntryText("t1", function() end), false)
+  h:reload("a")
+  T.truthy(a.nc.clipboardEntryText("t1", function() end), "the new VM starts with no pending read")
+  h:releaseEntryReads()
+  h:drain()
+end)
+
+local SECOND_TICKS = [[
+calls = {}
+function update() table.insert(calls, noctalia.nowMs()) end
+panel.setWantsSecondTicks(true)
+]]
+
+T.test("ticks: a panel is ticked every 1000 ms from its open, only while open", function()
+  local h = mk({ p = { src = SECOND_TICKS, kind = "panel" } })
+  local p = h:start("p")
+  h:advance(5000)
+  T.eq(#p.env.calls, 0, "closed: no tick")
+  local t0 = h.nc.time
+  p:open()
+  h:drain()
+  h:advance(999)
+  T.eq(#p.env.calls, 0)
+  h:advance(1)
+  T.eq(p.env.calls, { t0 + 1000 })
+  h:advance(2000)
+  T.eq(p.env.calls, { t0 + 1000, t0 + 2000, t0 + 3000 })
+  p:dismiss()
+  h:drain()
+  h:advance(5000)
+  T.eq(#p.env.calls, 3, "closed again: no tick")
+end)
+
+T.test("ticks: a panel that never asked gets none, and a reload resets the opt-in", function()
+  local h = mk({ p = { src = "calls = 0 function update() calls += 1 end", kind = "panel" }, q = { src = SECOND_TICKS, kind = "panel" } })
+  local p, q = h:start("p"), h:start("q")
+  p:open()
+  q:open()
+  h:drain()
+  h:advance(3000)
+  T.eq({ p.env.calls, #q.env.calls }, { 0, 3 })
+  h:reload("q")
+  T.eq(q.wantsSecondTicks, true, "the reloaded script declares it again")
+  q.env.panel.setWantsSecondTicks(false)
+  h:advance(3000)
+  T.eq(#q.env.calls, 0, "a new VM has its own list, and the flag is off")
+end)
+
+T.test("ticks: setUpdateInterval raises in a panel and still works in a service", function()
+  local h = mk({ p = { src = "", kind = "panel" }, s = "" })
+  local p, s = h:start("p"), h:start("s")
+  expectViolation(h, function()
+    p.nc.setUpdateInterval(1000)
+  end, "use panel.setWantsSecondTicks")
+  s.nc.setUpdateInterval(1000)
+  T.eq(s.interval, 1000)
+end)
+
+T.test("time: formatTime is UTC and models strftime patterns, plain or in {:...} fields", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  local at = 1765700000 -- 2025-12-14 08:13:20 UTC
+  T.eq(nc.formatTime("{:%H:%M}", at), "08:13")
+  T.eq(nc.formatTime("%H:%M:%S", at), "08:13:20")
+  T.eq(nc.formatTime("%-d %b %Y", at), "14 Dec 2025")
+  T.eq(nc.formatTime("%Y-%m-%d", at, "UTC"), "2025-12-14")
+  T.eq(nc.formatTime("at {:%H}h {{x}}", at), "at 08h {x}")
+  T.eq(nc.formatTime("", at), "")
+  T.eq(nc.formatTime("%H:%M"), os.date("!%H:%M", math.floor(h.nc.time / 1000)), "no timestamp means now")
+  T.eq(nc.timeFormat(), "{:%H:%M}")
+  h.timeFormat = "{:%I:%M %p}"
+  T.eq(nc.timeFormat(), "{:%I:%M %p}")
+end)
+
+T.test("time: a pattern or zone the fake does not model raises", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  expectViolation(h, function()
+    nc.formatTime("%x", 0)
+  end, "does not model %x")
+  expectViolation(h, function()
+    nc.formatTime("{:%H}", 0, "Europe/Rome")
+  end, "only UTC")
+  expectViolation(h, function()
+    nc.formatTime("plain", 0)
+  end, "only strftime-style")
 end)
 
 T.finish()
