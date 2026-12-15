@@ -241,3 +241,84 @@ T.test("writeAll searches names in linear time for many untitled cards", functio
 end)
 
 T.finish()
+
+-- A batch written in slices: the same names as one writeAll call.
+local function sameItems(n)
+  local items = {}
+  for i = 1, n do
+    items[i] = { title = "Same", body = "b" .. i, fallback = "f" }
+  end
+  return items
+end
+
+T.test("begin creates the folder and writes nothing yet", function()
+  local nc = newNc()
+  local batch = export.begin(nc, DIR, sameItems(3))
+  T.truthy(nc.dirs[DIR])
+  T.eq(nc.names(DIR), {})
+  T.eq(batch.names, {})
+  T.eq(batch.failed, 0)
+end)
+
+T.test("begin reports a folder that cannot be created", function()
+  local nc = newNc()
+  nc.failOn("mkdir", DIR)
+  local batch, err = export.begin(nc, DIR, sameItems(1))
+  T.eq(batch, nil)
+  T.truthy(err)
+end)
+
+T.test("step writes at most `limit` items and says when the batch is done", function()
+  local nc = newNc()
+  local batch = export.begin(nc, DIR, sameItems(5))
+  T.eq(batch:step(2), false)
+  T.eq(#batch.names, 2)
+  T.eq(batch:step(2), false)
+  T.eq(#batch.names, 4)
+  T.eq(batch:step(2), true)
+  T.eq(#batch.names, 5)
+  T.eq(batch:step(2), true, "a finished batch stays done and writes nothing")
+  T.eq(#batch.names, 5)
+end)
+
+T.test("slices keep the names unique across the whole batch", function()
+  local nc = newNc()
+  nc.dirs[DIR] = true
+  nc.fs[DIR .. "/Same-2.txt"] = "theirs"
+  local batch = export.begin(nc, DIR, sameItems(5))
+  while not batch:step(2) do
+  end
+  T.eq(batch.names, { "Same.txt", "Same-3.txt", "Same-4.txt", "Same-5.txt", "Same-6.txt" })
+  T.eq(nc.fs[DIR .. "/Same-2.txt"], "theirs")
+end)
+
+T.test("slices search names in linear time, like one call", function()
+  local one, sliced = newNc(), newNc()
+  local a = countExists(one)
+  local b = countExists(sliced)
+  export.writeAll(one, DIR, sameItems(60))
+  local batch = export.begin(sliced, DIR, sameItems(60))
+  while not batch:step(7) do
+  end
+  T.eq(b.n, a.n)
+end)
+
+T.test("slices count a failed file and keep going", function()
+  local nc = newNc()
+  nc.failOn("write", ".B.txt.tmp")
+  local items = {}
+  for i, title in ipairs({ "A", "B", "C", "D" }) do
+    items[i] = { title = title, body = "b", fallback = "f" }
+  end
+  local batch = export.begin(nc, DIR, items)
+  while not batch:step(1) do
+  end
+  T.eq(batch.failed, 1)
+  T.eq(batch.names, { "A.txt", "C.txt", "D.txt" })
+end)
+
+T.test("an empty batch is done at the first step", function()
+  local nc = newNc()
+  local batch = export.begin(nc, DIR, {})
+  T.eq(batch:step(10), true)
+end)

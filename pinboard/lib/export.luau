@@ -110,25 +110,56 @@ local function writeOne(nc, dir, item, taken, memo)
   return name
 end
 
--- items: { { title, body, fallback }, ... }. Creates `dir` if needed and
--- writes each item to its own .txt. Returns ({ names, failed }) or
--- (nil, err) when the folder cannot be created; one failed file never stops
--- the others.
-function M.writeAll(nc, dir, items)
+local Batch = {}
+Batch.__index = Batch
+
+-- A batch written in slices. Creates `dir` if needed. `taken`, the name memo
+-- and the position in `items` live in the batch, so the names stay unique and
+-- the search stays linear across slices. Returns the batch, or (nil, err) when
+-- the folder cannot be created.
+-- items: { { title, body, fallback }, ... }
+function M.begin(nc, dir, items)
   local ok, err = nc.mkdirAll(dir)
   if not ok then
     return nil, tostring(err)
   end
-  local names, failed, taken, memo = {}, 0, {}, { next = {} }
-  for _, item in ipairs(items) do
-    local name = writeOne(nc, dir, item, taken, memo)
+  return setmetatable({
+    nc = nc,
+    dir = dir,
+    items = items,
+    index = 0,
+    names = {},
+    failed = 0,
+    taken = {},
+    memo = { next = {} },
+  }, Batch)
+end
+
+-- Writes up to `limit` more items, each to its own .txt; one failed file never
+-- stops the others. Returns true once every item has been handled.
+function Batch:step(limit)
+  local last = math.min(self.index + limit, #self.items)
+  while self.index < last do
+    self.index += 1
+    local name = writeOne(self.nc, self.dir, self.items[self.index], self.taken, self.memo)
     if name == nil then
-      failed += 1
+      self.failed += 1
     else
-      table.insert(names, name)
+      table.insert(self.names, name)
     end
   end
-  return { names = names, failed = failed }
+  return self.index >= #self.items
+end
+
+-- The whole batch in one call. Returns ({ names, failed }) or (nil, err) when
+-- the folder cannot be created.
+function M.writeAll(nc, dir, items)
+  local batch, err = M.begin(nc, dir, items)
+  if batch == nil then
+    return nil, err
+  end
+  batch:step(#items)
+  return { names = batch.names, failed = batch.failed }
 end
 
 return M
