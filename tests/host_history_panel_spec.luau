@@ -7,10 +7,13 @@
 local T = require("./assert")
 local FakeHost = require("./fake_host")
 local FakeUi = require("./fake_ui")
+local Fixture = require("./notes_panel_fixture")
+local pins = require("../pinboard/lib/pins")
 
 local ENTRIES = FakeHost.args(...)
 
 local A = "1a-00000001"
+local B = "1b-00000002"
 local NOW = 1765700000000 -- 2025-12-14 08:13:20 UTC
 
 -- The panel starts after `prepare`, which sets the history: the panel detects
@@ -503,6 +506,139 @@ T.test("token: a history change that redraws the column does not make the answer
   release(h)
   T.eq(h.copies, { { text = "still wanted", mime = "text/plain" } })
   T.eq(pnl.isOpen, false)
+end)
+
+-- The pin button and its check ---------------------------------------------------
+
+local CMD_KEY = "pinboard.cmd"
+
+-- The Fissati as stored (pins.json, never the snapshot), top first.
+local function storedTexts(h, svc)
+  local out = {}
+  for i, pin in ipairs(pins.decode(svc.nc.json.decode(h:file(h.dataDir .. "/pins.json")))) do
+    out[i] = pin.text
+  end
+  return out
+end
+
+local function isChecked(pnl, id)
+  local node = pnl:find("hpin:" .. id)
+  return node ~= nil and node.type == "row" and node.children[1].props.name == "check"
+end
+
+T.test("the pin button sends pin-history with the entry id only, and the Fissato is the full text", function()
+  local h, svc, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", LONG), text("e2", "other") })
+  end, { FakeHost.textPin(A, "older") })
+  pnl:click("hpin:e1")
+  h:drain()
+  T.eq(pnl.nc.state.get(CMD_KEY), { action = "pin-history", id = "e1", seq = 1, src = "panel" })
+  T.eq(storedTexts(h, svc), { LONG, "older" })
+  T.eq(pnl.isOpen, true, "pinning does not close the panel")
+  T.eq(#h.notes, 0)
+end)
+
+T.test("check: shown once the Servizio pinned, only on that button, and gone after about a second", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "alpha"), text("e2", "beta") })
+  end)
+  T.eq(pnl:find("hpin:e1").type, "button")
+  h:advance(600)
+  pnl:click("hpin:e1")
+  h:drain()
+  T.truthy(isChecked(pnl, "e1"), "the check replaces the pin")
+  T.eq(pnl:find("hpin:e2").type, "button", "other rows keep their button")
+  h:advance(500) -- the tick at 1000 ms is before the check's second is over
+  T.truthy(isChecked(pnl, "e1"), "still there")
+  h:advance(1000)
+  T.eq(pnl:find("hpin:e1").type, "button", "the pin is back")
+  T.eq(pnl:find("hpin:e1").props.glyph, "pin")
+end)
+
+T.test("check: not on the click alone, and a pin that fails shows none", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "x", { unreadable = true }) })
+  end)
+  pnl:click("hpin:e1")
+  pnl:_runOne()
+  T.eq(pnl:find("hpin:e1").type, "button", "the click alone shows nothing")
+  h:drain()
+  T.eq(errors(h), { "error:notify.history_read_failed" })
+  T.eq(pnl:find("hpin:e1").type, "button", "a failed pin shows no check")
+  h:advance(3000)
+  T.eq(pnl:find("hpin:e1").type, "button")
+end)
+
+T.test("check: another publish while a pin fails is not taken for the pin", function()
+  local h, svc, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", string.rep("x", 10), { unreadable = true }) })
+  end, { FakeHost.textPin(A, "aaa"), FakeHost.textPin(B, "bbbbbb") })
+  pnl:click("hpin:e1")
+  svc:ipc("delete", B) -- a snapshot with a newer rev, queued behind the failing pin
+  h:drain()
+  T.eq(h:snapshot().count, 1, "the other publish happened")
+  T.eq(pnl:find("hpin:e1").type, "button", "its top Fissato is not the entry's text")
+end)
+
+T.test("check: a pin that never answers is forgotten after a few seconds", function()
+  local h, svc, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "abc", { unreadable = true }) })
+  end, { FakeHost.textPin(A, "abc"), FakeHost.textPin(B, "zzzzzz") })
+  pnl:click("hpin:e1")
+  h:drain()
+  h:advance(6000)
+  svc:ipc("delete", B) -- a later publish whose top Fissato has the entry's size
+  h:drain()
+  T.eq(pnl:find("hpin:e1").type, "button")
+end)
+
+T.test("check: an entry that is already the top Fissato still shows it, and nothing is stored twice", function()
+  local h, svc, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "same text") })
+  end, { FakeHost.textPin(A, "same text"), FakeHost.textPin(B, "other") })
+  pnl:click("hpin:e1")
+  h:drain()
+  T.eq(storedTexts(h, svc), { "same text", "other" })
+  T.truthy(isChecked(pnl, "e1"))
+end)
+
+T.test("check: closing drops a pin that was waiting, and a reopened panel shows no check", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "alpha") })
+  end)
+  pnl:click("hpin:e1")
+  pnl:_runOne()
+  pnl:dismiss()
+  h:drain()
+  pnl:open()
+  h:drain()
+  T.eq(pnl:find("hpin:e1").type, "button")
+  T.eq(FakeUi.unknownProps(pnl.ui), {})
+end)
+
+-- With the Note tab open and a NoteCard being edited
+
+T.test("pinning beside an open NoteCard works, shows the check and loses no typed text", function()
+  local X = Fixture.new(ENTRIES)
+  local h, svc, pnl, probe = X.boot({ X.card(Fixture.A) }, function(host)
+    host:setHistory({ text("e1", "from the history") })
+  end)
+  X.openCard(h, pnl, Fixture.A)
+  local key = X.bodyKey(pnl)
+  pnl:type(key, "typed before the pin")
+  h:drain()
+  pnl:click("hpin:e1")
+  h:drain()
+  T.eq(storedTexts(h, svc), { "from the history" })
+  T.truthy(isChecked(pnl, "e1"), "the check shows beside the edit view")
+  T.eq(X.bodyKey(pnl), key, "the input was not replaced")
+  X.waitAndTick(h, pnl, 800)
+  local saves = X.saves(probe)
+  T.eq(#saves, 1)
+  T.eq(saves[1].body, "typed before the pin")
+  h:advance(1000)
+  T.eq(pnl:find("hpin:e1").type, "button", "and the check goes away there too")
+  T.eq(X.bodyKey(pnl), key)
 end)
 
 T.finish()

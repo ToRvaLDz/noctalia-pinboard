@@ -45,6 +45,12 @@ local historyEntries = nil
 local historyKey = nil
 local historyNode = nil
 local copyToken = 0
+-- The pin feedback: a pin-history sent and not yet seen in a snapshot, and the
+-- entry whose button shows a check for about a second.
+local pendingPin = nil
+local checkedPin = nil
+local PIN_WAIT_MS = 5000
+local CHECK_MS = 1000
 
 math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
 
@@ -80,6 +86,7 @@ local function buildColumn()
     rows = rows,
     hidden = sel.hidden,
     recentHidden = sel.recentHidden,
+    checkedId = checkedPin ~= nil and checkedPin.id or nil,
   }
   local kit = { ui = ui, tr = tr, trp = noctalia.trp, view = view }
   historyNode = historyView.column(kit, model, { copy = copyEntry, pin = pinEntry })
@@ -102,10 +109,9 @@ local function refreshHistory()
   return true
 end
 
-pinEntry = function(_id) end
-
 local function dropHistory()
   historyEntries, historyKey, historyNode = nil, nil, nil
+  pendingPin, checkedPin = nil, nil
 end
 
 -- The cached column; it never reads the API. nil: no column.
@@ -152,6 +158,67 @@ copyEntry = function(id)
   if not started then
     historyCopyFailed()
   end
+end
+
+local function snapshotRev()
+  return type(snapshot) == "table" and tonumber(snapshot.rev) or 0
+end
+
+local function entrySize(id)
+  for _, entry in ipairs(historyEntries or {}) do
+    if entry.id == id then
+      return entry.byteSize
+    end
+  end
+  return nil
+end
+
+-- The pin button: send the id and wait for the Servizio's next snapshot.
+pinEntry = function(id)
+  pendingPin = { id = id, rev = snapshotRev(), size = entrySize(id), expires = noctalia.nowMs() + PIN_WAIT_MS }
+  sendCmd("pin-history", id)
+end
+
+-- Did the Servizio pin it? A pin that succeeds publishes once and leaves its
+-- text on top, whole (a new Fissato, or the same text moved up or already
+-- there), and a failed one publishes nothing, so the first snapshot after the
+-- command whose top Fissato is a text of the entry's size is that pin. Another
+-- change can publish first (a delete, a move): it is not taken for the pin
+-- unless its top Fissato is a text of the same size. A snapshot without the
+-- text (nothing in it says what the top is) falls back to the revision alone.
+local function pinSeen(pending)
+  if snapshotRev() <= pending.rev then
+    return false
+  end
+  local top = type(snapshot.pins) == "table" and snapshot.pins[1] or nil
+  if top == nil or top.kind ~= "text" then
+    return false
+  end
+  return type(top.text) ~= "string" or #top.text == pending.size
+end
+
+-- A snapshot after the command, with the pinned text on top, means it worked.
+local function settlePin()
+  if pendingPin ~= nil and pinSeen(pendingPin) then
+    checkedPin = { id = pendingPin.id, expires = noctalia.nowMs() + CHECK_MS }
+    pendingPin = nil
+    buildColumn()
+  end
+end
+
+-- Forgets a pin nobody answered and clears a check that was shown for its
+-- second. Returns true when the column changed.
+local function expireFeedback()
+  local now = noctalia.nowMs()
+  if pendingPin ~= nil and now >= pendingPin.expires then
+    pendingPin = nil
+  end
+  if checkedPin ~= nil and now >= checkedPin.expires then
+    checkedPin = nil
+    buildColumn()
+    return true
+  end
+  return false
 end
 
 local function copyAndClose(id)
@@ -499,6 +566,7 @@ notesTab = NotesTab.new({
 
 noctalia.state.watch(SNAPSHOT_KEY, function(value)
   snapshot = value
+  settlePin()
   render()
 end)
 
@@ -547,7 +615,8 @@ function update()
   if not isOpen then
     return
   end
-  if refreshHistory() then
+  local expired = expireFeedback()
+  if refreshHistory() or expired then
     render()
   end
 end

@@ -26,6 +26,10 @@ host_history_spec.luau|service|  elseif cmd.action == "pin-history" then|  elsei
 host_history_panel_spec.luau|panel|    if token ~= copyToken then|    if false then
 host_history_panel_spec.luau|panel|  local token = copyToken + 1|  local token = copyToken
 host_history_panel_spec.luau|panel|  isOpen = false|  isOpen = false; copyToken -= 1
+host_history_panel_spec.luau|panel|  sendCmd("pin-history", id)|  sendCmd("pin", id)
+host_history_panel_spec.luau|panel|  return type(top.text) ~= "string" or #top.text == pending.size|  return true
+host_history_panel_spec.luau|panel|local PIN_WAIT_MS = 5000|local PIN_WAIT_MS = 50000000
+host_history_panel_spec.luau|panel|  if checkedPin ~= nil and now >= checkedPin.expires then|  if false then
 host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
 host_widget_spec.luau|widget|  if type(count) == "number" and count >= 1 then|  if type(count) == "number" and count >= 0 then
 host_widget_spec.luau|widget|  noctalia.togglePanel(PANEL_ID)|
