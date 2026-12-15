@@ -1352,7 +1352,11 @@ function M:_bindings(rt, hostId)
     return true
   end
   -- luau_host.cpp:1606-1630: creates the directory and returns it.
+  -- nil and an error when it cannot be created (h.noDataDir).
   nc.pluginDataDir = function()
+    if h.noDataDir then
+      return nil, "cannot create the data dir"
+    end
     markDirs(h.nc.dirs, h.dataDir)
     return h.dataDir
   end

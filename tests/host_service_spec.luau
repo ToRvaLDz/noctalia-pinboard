@@ -371,6 +371,26 @@ T.test("limit: an Undo and an adopted text are never refused, a new pin says the
   T.eq({ h:snapshot().count, h.notes[2].kind, h.notes[2].body }, { 151, "error", "notify.pins_limit" })
 end)
 
+T.test("no data folder: every pin and pin-history says that it was not stored", function()
+  local h = FakeHost.new(ENTRIES)
+  h.noDataDir = true
+  local svc = h:start("service")
+  h:drain()
+  T.eq({ h:snapshot().ready, h:snapshot().blocked }, { true, true })
+  h.notes = {}
+  svc:ipc("pin")
+  svc:ipc("pin-history", "e1")
+  writer(h, svc, "widget")("pin")
+  local out = {}
+  for i, note in ipairs(h.notes) do
+    out[i] = note.kind .. ":" .. note.body
+  end
+  T.eq(out, { "error:notify.save_failed", "error:notify.save_failed", "error:notify.save_failed" })
+  svc:ipc("delete", A)
+  h:drain()
+  T.eq(#h.notes, 3, "nothing is listed, so nothing else can be asked from the panel")
+end)
+
 T.test("ipc: an unknown event is rejected and logged", function()
   local h, svc = boot({})
   svc:ipc("nope", "x")

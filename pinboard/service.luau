@@ -518,6 +518,9 @@ local function dispatch(action, id, arg, src, seq)
     dump()
   elseif store == nil or notesStore == nil then
     noctalia.log("command ignored: no store")
+    if cmd.action == "pin" or cmd.action == "pin-history" then
+      notify("notify.save_failed", nil, true)
+    end
   elseif cmd.action:sub(1, 5) == "note-" then
     local job = noteJobs:job(cmd, src, seq)
     if job ~= nil then
