@@ -404,11 +404,16 @@ end
 -- (plugin_state_store.cpp:12-30; luau_host.cpp:3260-3262 stateSet), each
 -- notification is one event in the runtime's FIFO mailbox
 -- (script_runtime.cpp:639-646, 717-760), and each event runs under its own
--- kCallBudget (script_runtime.cpp:639-646; luau_host.cpp:3500-3520, 4009-4015).
+-- kCallBudget: processEvent dispatches a state watch result to
+-- callStateWatchCallback (script_runtime.cpp:843-850), which runs callWithBudget,
+-- and that calls beginBudget again for every call (luau_host.cpp:3500-3520,
+-- 4045-4048, 4009-4015). Only an overrun adds to the runtime's unhealthy count
+-- (script_runtime.cpp:1155-1182), and a slice stays inside the budget.
 -- A command queued meanwhile waits in `queue` until the job is done. The one
 -- continuation in flight is `exportStep`, consumed by whoever runs first: the
 -- watcher, or update() when the mailbox dropped the event
--- (script_runtime.cpp:509-528).
+-- (script_runtime.cpp:509-528). Export all always starts through that kick, so
+-- its first slice never shares a callback with the end of the job before it.
 local EXPORT_SLICE_CARDS = 50
 local EXPORT_STEP_KEY = "pinboard.export_step"
 local exportStep = nil
@@ -437,8 +442,9 @@ end
 -- Writes `cards` to the export folder and reports it, EXPORT_SLICE_CARDS per
 -- callback, then ends the job. The cards are copied now: the ones exported are
 -- those present at the start. A relative folder is refused: the host's working
--- directory is not the user's.
-local function exportCards(ctx, cards)
+-- directory is not the user's. `inline` writes the first slice in this very
+-- callback (one card); otherwise the first slice waits for a fresh callback.
+local function exportCards(ctx, cards, inline)
   local configured = noctalia.getConfig("export_dir")
   if type(configured) ~= "string" or configured == "" then
     configured = DEFAULT_EXPORT_DIR
@@ -458,16 +464,23 @@ local function exportCards(ctx, cards)
     return ctx.done()
   end
   local slice
+  local function kick()
+    exportStep = slice
+    exportKicks += 1
+    noctalia.state.set(EXPORT_STEP_KEY, { n = exportKicks })
+  end
   slice = ctx.guard(function()
     if batch:step(EXPORT_SLICE_CARDS) then
       reportExport(batch, configured)
       return ctx.done()
     end
-    exportStep = slice
-    exportKicks += 1
-    noctalia.state.set(EXPORT_STEP_KEY, { n = exportKicks })
+    kick()
   end)
-  slice()
+  if inline then
+    slice()
+  else
+    kick()
+  end
 end
 
 local function noteExportJob(id)
@@ -477,7 +490,7 @@ local function noteExportJob(id)
       noctalia.log("note-export: unknown id " .. id)
       return ctx.done()
     end
-    exportCards(ctx, { card })
+    exportCards(ctx, { card }, true)
   end
 end
 

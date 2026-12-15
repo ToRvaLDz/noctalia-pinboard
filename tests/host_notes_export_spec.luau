@@ -162,7 +162,8 @@ T.test("a job that expires mid-export ends there: the late continuation writes n
     return write(path, contents)
   end
   svc:ipc("note-export-all")
-  svc:tick()
+  svc:_runOne() -- the job starts and kicks its first slice
+  svc:tick() -- the watchdog tick queues behind that slice
   h:drain()
   T.truthy(logged(svc, "job expired"))
   T.eq(sum(h:opsPerCallback("write")), SLICE)
@@ -195,7 +196,8 @@ end)
 T.test("a continuation the mailbox dropped is picked up by the next update tick", function()
   local h, svc = boot(many(120, titled))
   svc:ipc("note-export-all")
-  svc:_runOne() -- the first slice runs and sets the step key
+  svc:_runOne() -- the job starts and kicks its first slice
+  svc:_runOne() -- the first slice runs and kicks the second
   T.eq(sum(h:opsPerCallback("write")), SLICE)
   svc.mailbox = {} -- the host drops the watcher event of a full mailbox
   h:drain()
@@ -204,5 +206,28 @@ T.test("a continuation the mailbox dropped is picked up by the next update tick"
   h:drain()
   T.eq(#h.nc.names(EXPORT_DIR), 120)
   T.eq(#h.notes, 1)
+  T.eq(maxOf(h:opsPerCallback("write")), SLICE)
+end)
+
+T.test("export all after export all: a slice never shares a callback with the end of the job before", function()
+  local h, svc = boot(many(120, titled))
+  svc:ipc("note-export-all")
+  svc:ipc("note-export-all")
+  h:drain()
+  T.eq(h:opsPerCallback("write"), { SLICE, SLICE, 20, SLICE, SLICE, 20 })
+  T.eq(h:opsPerCallback("rename"), { SLICE, SLICE, 20, SLICE, SLICE, 20 })
+  T.eq(#h.nc.names(EXPORT_DIR), 240)
+  T.eq(#h.notes, 2)
+end)
+
+T.test("a tick that ends a hung job does not run the next export's first slice beside its second", function()
+  local h, svc = boot(many(120, titled))
+  svc:ipc("note-export-all")
+  svc:ipc("note-export-all")
+  svc:_runOne() -- the first job starts and kicks
+  svc:_runOne() -- its other command is queued behind it
+  h.nc.time += 61000 -- the first job hangs past the watchdog
+  svc:tick()
+  h:drain()
   T.eq(maxOf(h:opsPerCallback("write")), SLICE)
 end)
