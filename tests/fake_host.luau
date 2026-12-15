@@ -1083,7 +1083,7 @@ function M:_historyBindings(rt, hostId)
 end
 
 -- noctalia.formatTime (luau_host.cpp:1110-1137 over time_format.cpp:405-418,
--- 119-132, 202-263). Only strftime-style patterns are modelled, plain or inside
+-- 70-88, 226-279). Only strftime-style patterns are modelled, plain or inside
 -- "{:...}" fields, and only the specifiers below: anything else raises, so a
 -- plugin that picks a pattern the fake cannot check is noticed. Unlike the host
 -- it is UTC and the C locale (the harness has no zone).
