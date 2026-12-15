@@ -32,13 +32,9 @@ T.test("grid: three columns without a history column, a short last row is filled
 end)
 
 T.test("grid: two columns when the history column takes space", function()
-  local src = BASE.panel.src
-  local patched, n = src:gsub(
-    "local function historyColumn%(%): any%?\n  return nil\nend",
-    'local function historyColumn(): any?\n  return ui.label({ text = "history" })\nend'
-  )
-  T.eq(n, 1, "the history hook was found")
-  local _, _, pnl = boot(many(5), nil, patched)
+  local _, _, pnl = boot(many(5), function(h)
+    h:setHistory({ { id = "e1", text = "history" } })
+  end)
   T.eq(#pnl:keys("nrow:"), 3)
   T.eq(#pnl:find("nrow:1").children, 2)
   T.eq(#pnl:find("nrow:3").children, 2)

@@ -436,20 +436,14 @@ T.test("edit: the face of a card, padding included, opens it", function()
   T.truthy(pnl:find("note-card"))
 end)
 
-T.finish()
-
 -- The history column --------------------------------------------------------
 
--- The panel ships with no history column (#21 fills historyColumn); the spec
--- gives it one, as the pane root draws it beside the tab body.
-local PANEL_SRC = FakeHost.args(...).panel.src
-local WITHOUT_HISTORY = "local function historyColumn%(%): any%?\n  return nil\nend"
-local WITH_HISTORY = 'local function historyColumn(): any?\n  return ui.label({ text = "history" })\nend'
-
+-- The column is the real one: the fake host has a history, so the pane root
+-- draws it beside the tab body.
 T.test("history: the column stays rendered beside the edit view while a card is open, and after Back", function()
-  local patched, count = PANEL_SRC:gsub(WITHOUT_HISTORY, WITH_HISTORY)
-  T.eq(count, 1, "the stub of historyColumn is still where the spec patches it")
-  local h, _, pnl = boot({ card(A) }, nil, patched)
+  local h, _, pnl = boot({ card(A) }, function(host)
+    host:setHistory({ { id = "e1", text = "history" } })
+  end)
   T.truthy(has(pnl:texts(), "history"), "beside the Bacheca")
   openCard(h, pnl, A)
   T.truthy(pnl:find("note-card"))
@@ -459,3 +453,5 @@ T.test("history: the column stays rendered beside the edit view while a card is 
   T.eq(pnl:find("note-card"), nil)
   T.truthy(has(pnl:texts(), "history"), "beside the Bacheca again")
 end)
+
+T.finish()

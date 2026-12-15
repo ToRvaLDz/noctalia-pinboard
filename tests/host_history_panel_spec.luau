@@ -1,0 +1,363 @@
+--!nonstrict
+-- The history column of the real panel.luau through the fake host: detection,
+-- the read on open and on each second tick, what is drawn for each state, and
+-- what stops on close. The history rules of the fake cite the API branch
+-- (e0863556c), see tests/fake_host.luau. Run it through tests/run.sh, which
+-- hands the entry sources in.
+local T = require("./assert")
+local FakeHost = require("./fake_host")
+local FakeUi = require("./fake_ui")
+
+local ENTRIES = FakeHost.args(...)
+
+local A = "1a-00000001"
+local NOW = 1765700000000 -- 2025-12-14 08:13:20 UTC
+
+-- The panel starts after `prepare`, which sets the history: the panel detects
+-- the API once, at load. Not open yet.
+local function boot(prepare, list)
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins(list or {})
+  if prepare ~= nil then
+    prepare(h)
+  end
+  local svc = h:start("service")
+  local pnl = h:start("panel")
+  h:drain()
+  return h, svc, pnl
+end
+
+local function bootOpen(prepare, list)
+  local h, svc, pnl = boot(prepare, list)
+  pnl:open()
+  h:drain()
+  return h, svc, pnl
+end
+
+-- Counts the panel's reads of the history from now on.
+local function countReads(pnl)
+  local reads = { n = 0 }
+  local real = pnl.nc.clipboardHistory
+  pnl.nc.clipboardHistory = function()
+    reads.n += 1
+    return real()
+  end
+  return reads
+end
+
+local function text(id, body, opts)
+  local entry = { id = id, text = body or ("text " .. id) }
+  for k, v in pairs(opts or {}) do
+    entry[k] = v
+  end
+  return entry
+end
+
+local function many(prefix, n, opts)
+  local out = {}
+  for i = 1, n do
+    out[i] = text(prefix .. i, nil, opts)
+  end
+  return out
+end
+
+local function concat(...)
+  local out = {}
+  for _, list in ipairs({ ... }) do
+    for _, entry in ipairs(list) do
+      table.insert(out, entry)
+    end
+  end
+  return out
+end
+
+local function has(list, value)
+  for _, v in ipairs(list) do
+    if v == value then
+      return true
+    end
+  end
+  return false
+end
+
+-- The ids of the drawn rows (text and image) in tree order.
+local function shownIds(pnl)
+  local out = {}
+  for _, key in ipairs(pnl:keys("h")) do
+    local id = key:match("^hrow:(.+)$") or key:match("^himage:(.+)$")
+    if id ~= nil then
+      table.insert(out, id)
+    end
+  end
+  return out
+end
+
+-- The last translation call of `key` (the fake's tr returns the key itself).
+local function lastCall(pnl, key)
+  for i = #pnl.trCalls, 1, -1 do
+    if pnl.trCalls[i].key == key then
+      return pnl.trCalls[i]
+    end
+  end
+  return nil
+end
+
+-- The pane root's children: the history column's holder, when there is one,
+-- and the tabs.
+local function panes(pnl)
+  return pnl.ui.root.children
+end
+
+-- Detection and availability ---------------------------------------------------
+
+T.test("missing API: no column, no message, the tabs span the whole panel, and no tick runs", function()
+  local h, _, pnl = bootOpen(nil, { FakeHost.textPin(A, "a") })
+  T.eq(pnl.wantsSecondTicks, false, "the flag is not set without the API")
+  T.eq(#panes(pnl), 1)
+  T.eq(pnl:find("history"), nil)
+  T.eq(pnl:keys("h-"), {})
+  local renders = pnl.renders
+  h:advance(5000)
+  T.eq(pnl.renders, renders)
+end)
+
+T.test("disabled history (nil) is unavailable, not empty: no column, and it comes back with a list", function()
+  local h, _, pnl = bootOpen(function(host)
+    host:historyDisabled()
+  end)
+  T.eq(pnl.wantsSecondTicks, true, "the API is there, so the panel ticks")
+  T.eq(#panes(pnl), 1)
+  T.eq(has(pnl:texts(), "panel.history_empty_title"), false)
+  h:setHistory({ text("e1", "hello") })
+  h:advance(1000)
+  T.eq(#panes(pnl), 2, "the column appears on the next tick")
+  T.truthy(pnl:find("hrow:e1"))
+  h:historyDisabled()
+  h:advance(1000)
+  T.eq(#panes(pnl), 1, "a nil read takes the column away again")
+  T.eq(pnl:find("history"), nil)
+end)
+
+T.test("an empty history is the empty state, with the header", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({})
+  end)
+  T.eq(#panes(pnl), 2)
+  T.truthy(pnl:find("h-header"))
+  T.truthy(has(pnl:texts(), "panel.history_title"))
+  T.truthy(has(pnl:texts(), "panel.history_empty_title"))
+  T.truthy(has(pnl:texts(), "panel.history_empty_hint"))
+  T.eq(shownIds(pnl), {})
+  T.eq(pnl:find("h-list"), nil)
+end)
+
+-- The rows ---------------------------------------------------------------------
+
+T.test("rows follow the API order, and the column is 300 px beside the tabs", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("p1", "locked one", { pinned = true }), text("e1"), text("e2") })
+  end)
+  T.eq(shownIds(pnl), { "p1", "e1", "e2" })
+  T.eq(panes(pnl)[1].props.width, 300)
+  T.truthy(panes(pnl)[2].props.flexGrow, "the tabs take the rest")
+  T.truthy(pnl:find("tab-pins"), "the Fissati tab is beside it")
+end)
+
+T.test("a text row: a two-line preview, the time, a click to copy and a pin button with its tooltip", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("e1", "line one\nline two", { at = NOW - 60000 }), text("e2", "older", { at = NOW - 86400000 }) })
+  end)
+  local body = pnl:find("hbody:e1")
+  T.truthy(body and type(body.props.onClick) == "function", "the row copies on click")
+  T.eq(body.children[1].props.text, "line one line two")
+  T.eq(body.children[1].props.maxLines, 2)
+  T.eq(pnl:find("htime:e1").children[1].props.text, "08:12", "today shows the clock")
+  T.eq(pnl:find("htime:e2").children[1].props.text, "13 Dec", "another day shows the date")
+  local pin = pnl:find("hpin:e1")
+  T.eq(pin.type, "button")
+  T.eq(pin.props.glyph, "pin")
+  T.eq(pin.props.tooltip, "panel.history_pin")
+  T.eq(pnl:find("hlock:e1"), nil, "no lock on a recent copy")
+end)
+
+T.test("a Bloccata row has a lock glyph with its tooltip, in the same row", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({ text("p1", "keep", { pinned = true }), text("e1") })
+  end)
+  local lock = pnl:find("hlock:p1")
+  T.eq(lock.props.tooltip, "panel.history_locked")
+  T.eq(lock.children[1].props.name, "lock")
+  T.truthy(type(lock.props.onClick) == "function", "a click on the lock still copies")
+  T.truthy(pnl:find("hpin:p1"), "a locked entry can still be pinned")
+end)
+
+T.test("an image row is grey and inert: size and time, the hint as a tooltip, no click, no pin button", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({ { id = "i1", image = true, size = 1258291, at = NOW - 120000 }, text("e1") })
+  end)
+  local row = pnl:find("himage:i1")
+  T.eq(row.props.tooltip, "panel.history_image_hint")
+  T.eq(row.props.onClick, nil)
+  T.eq(pnl:find("hpin:i1"), nil)
+  T.eq(pnl:find("hbody:i1"), nil)
+  T.eq(lastCall(pnl, "panel.history_image").subst, { size = "1.2 MB" })
+  T.eq(row.children[2].children[2].props.text, "08:11")
+  T.eq(row.children[1].props.name, "photo")
+  T.truthy(pnl:find("hpin:e1"), "the text row beside it is still active")
+end)
+
+-- The cap and its footer ------------------------------------------------------
+
+T.test("a history over 50 entries shows the first 50 and counts the rest, one or many", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory(many("r", 60))
+  end)
+  T.eq(#shownIds(pnl), 50)
+  T.eq(shownIds(pnl)[50], "r50")
+  local call = lastCall(pnl, "panel.history_more")
+  T.eq({ call.plural, call.count }, { true, 10 })
+  T.truthy(pnl:find("h-footer"))
+  local _, _, one = bootOpen(function(host)
+    host:setHistory(many("r", 51))
+  end)
+  T.eq(lastCall(one, "panel.history_more").count, 1)
+  local _, _, exact = bootOpen(function(host)
+    host:setHistory(many("r", 50))
+  end)
+  T.eq(exact:find("h-footer"), nil, "nothing hidden, no footer")
+end)
+
+T.test("50 or more Bloccata entries keep the API order and say recent copies are not shown", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory(concat(many("p", 60, { pinned = true }), many("r", 5)))
+  end)
+  T.eq(#shownIds(pnl), 50)
+  T.eq(shownIds(pnl)[1], "p1")
+  T.eq(#pnl:keys("hlock:"), 50, "every shown row is locked")
+  T.truthy(has(pnl:texts(), "panel.history_locked_full"))
+  T.eq(lastCall(pnl, "panel.history_more"), nil)
+  local _, _, plain = bootOpen(function(host)
+    host:setHistory(many("p", 53, { pinned = true }))
+  end)
+  T.eq(has(plain:texts(), "panel.history_locked_full"), false, "only locked entries are hidden: no recent copy is lost")
+  T.eq(lastCall(plain, "panel.history_more").count, 3)
+end)
+
+-- Reading and redrawing -------------------------------------------------------
+
+T.test("the panel reads on open and on each second tick, and draws only when the column changed", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({})
+  h:setHistory({ text("e1"), text("e2") })
+  h:start("service")
+  local pnl = h:start("panel")
+  h:drain()
+  local reads = countReads(pnl)
+  pnl:open()
+  h:drain()
+  T.eq(reads.n, 1, "one read on open, before the first render")
+  T.eq(pnl.renders >= 1, true)
+  local renders = pnl.renders
+  h:advance(3000)
+  T.eq(reads.n, 4, "one read per second")
+  T.eq(pnl.renders, renders, "no render while nothing changed")
+  h:setHistory({ text("e0"), text("e1"), text("e2") })
+  h:advance(1000)
+  T.eq(pnl.renders, renders + 1, "one render for a change")
+  T.eq(shownIds(pnl), { "e0", "e1", "e2" })
+  h:advance(2000)
+  T.eq(pnl.renders, renders + 1)
+end)
+
+T.test("a change the column does not draw does not redraw it", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({})
+  h:setHistory(many("r", 55))
+  h:start("service")
+  local pnl = h:start("panel")
+  h:drain()
+  pnl:open()
+  h:drain()
+  local renders = pnl.renders
+  local swapped = many("r", 55)
+  swapped[55] = text("other-below-the-cap")
+  h:setHistory(swapped)
+  h:advance(1000)
+  T.eq(pnl.renders, renders, "the 55th entry is not drawn and the count is the same")
+  h:setHistory(many("r", 56))
+  h:advance(1000)
+  T.eq(pnl.renders, renders + 1, "one more hidden entry is drawn in the footer")
+end)
+
+T.test("a closed panel reads nothing and ticks nothing; reopening reads again", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({})
+  h:setHistory({ text("e1") })
+  h:start("service")
+  local pnl = h:start("panel")
+  h:drain()
+  local reads = countReads(pnl)
+  pnl:open()
+  h:drain()
+  h:advance(2000)
+  T.eq(reads.n, 3)
+  pnl:dismiss()
+  h:drain()
+  local renders = pnl.renders
+  h:advance(5000)
+  T.eq(reads.n, 3, "no read after close")
+  T.eq(pnl.renders, renders)
+  pnl:call("update") -- an update the host queued just before the close
+  T.eq(reads.n, 3, "a late update reads nothing either")
+  T.eq(pnl.renders, renders)
+  h:setHistory({ text("e9") })
+  pnl:open()
+  h:drain()
+  T.eq(reads.n, 4)
+  T.eq(shownIds(pnl), { "e9" }, "the column was read again, not kept from before")
+end)
+
+T.test("typing in the search field reads no history", function()
+  local h = FakeHost.new(ENTRIES)
+  h:seedPins({ FakeHost.textPin(A, "alpha") })
+  h:setHistory({ text("e1") })
+  h:start("service")
+  local pnl = h:start("panel")
+  h:drain()
+  pnl:open()
+  h:drain()
+  local reads = countReads(pnl)
+  pnl:type(pnl:keys("search:")[1], "alp")
+  h:drain()
+  T.eq(reads.n, 0)
+  T.truthy(pnl:find("hrow:e1"), "the column is still there")
+end)
+
+T.test("the history is never published into state", function()
+  local h = bootOpen(function(host)
+    host:setHistory({ text("e1", "a secret preview"), text("e2", "another one") })
+  end)
+  for key, json in pairs(h.state) do
+    T.falsy(json:find("secret", 1, true) or json:find("another one", 1, true), "state key " .. key)
+  end
+end)
+
+T.test("every state of the column uses only props the host knows", function()
+  local cases = {
+    function(host)
+      host:setHistory({})
+    end,
+    function(host)
+      host:setHistory(concat({ text("p1", "x", { pinned = true }), { id = "i1", image = true, size = 9 } }, many("r", 60)))
+    end,
+    function(host)
+      host:setHistory(many("p", 60, { pinned = true }))
+    end,
+  }
+  for i, prepare in ipairs(cases) do
+    local _, _, pnl = bootOpen(prepare)
+    T.eq(FakeUi.unknownProps(pnl.ui), {}, "case " .. i)
+  end
+end)
+
+T.finish()

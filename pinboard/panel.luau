@@ -1,7 +1,7 @@
 --!nonstrict
--- Pinboard panel: one wide attached panel. An optional history column sits on
--- the left (a fixed slot, filled by another ticket) and the tabs (Fissati,
--- Note) take the rest, the whole content width when there is no column.
+-- Pinboard panel: one wide attached panel. An optional history column (the
+-- clipboard history of Noctalia) sits on the left and the tabs (Fissati, Note)
+-- take the rest, the whole content width when there is no column.
 --
 -- The panel is a thin client of the service: it reads the published snapshot
 -- (pinboard.snapshot) and sends small commands through the state key
@@ -16,6 +16,8 @@ local notes = require("./lib/notes.luau")
 local autosave = require("./lib/autosave.luau")
 local notesView = require("./lib/notes_view.luau")
 local NotesTab = require("./lib/notes_tab.luau")
+local history = require("./lib/history.luau")
+local historyView = require("./lib/history_view.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
@@ -37,6 +39,11 @@ local seq = 0
 local searchIndex = {}
 local searchIndexRev = nil
 local dataDir = nil
+-- History column state, all dropped on close: the last list read, its change
+-- key and the built column (so typing or dragging never reads the API).
+local historyEntries = nil
+local historyKey = nil
+local historyNode = nil
 
 math.randomseed(math.floor(noctalia.nowMs()) % 2147483647)
 
@@ -44,11 +51,66 @@ local tr = noctalia.tr
 local render -- defined below; the callbacks that re-render are built before it
 local notesTab -- built once the pieces it needs (tabBar, stateBlock) exist
 
--- The history column is filled by another ticket (#21). It is evaluated once
--- per render, and view.hasHistory is the one rule that decides whether the
--- slot exists: nil or false means there is no column.
+-- The history column. plugin_api stays 56 because the API is detected, never
+-- required: a Noctalia without noctalia.clipboardHistory has no column and the
+-- tabs span the whole panel. A nil answer means the history is disabled, which
+-- is unavailable and not empty. The API has no change event, so the panel reads
+-- it on open and on each second tick; a panel is ticked only after
+-- panel.setWantsSecondTicks (a panel never reads setUpdateInterval), and only
+-- while it is open. The flag is set at load because a reload resets it.
+if noctalia.clipboardHistory then
+  panel.setWantsSecondTicks(true)
+end
+
+local copyEntry, pinEntry -- defined below; the column's handlers
+
+local function buildColumn()
+  if historyEntries == nil then
+    historyNode = nil
+    return
+  end
+  local sel = history.select(historyEntries)
+  local fmt = { now = noctalia.nowMs, formatTime = noctalia.formatTime, timePattern = noctalia.timeFormat() }
+  local rows = {}
+  for i, entry in ipairs(sel.rows) do
+    rows[i] = history.rowModel(entry, fmt)
+  end
+  local model = {
+    rows = rows,
+    hidden = sel.hidden,
+    recentHidden = sel.recentHidden,
+  }
+  local kit = { ui = ui, tr = tr, trp = noctalia.trp, view = view }
+  historyNode = historyView.column(kit, model, { copy = copyEntry, pin = pinEntry })
+end
+
+-- Reads the history and rebuilds the column only when what is drawn changed.
+-- Returns true when it did.
+local function refreshHistory()
+  if noctalia.clipboardHistory == nil then
+    return false
+  end
+  local list = noctalia.clipboardHistory()
+  local key = history.changeKey(list)
+  if key == historyKey then
+    return false
+  end
+  historyKey = key
+  historyEntries = list
+  buildColumn()
+  return true
+end
+
+copyEntry = function(_id) end
+pinEntry = function(_id) end
+
+local function dropHistory()
+  historyEntries, historyKey, historyNode = nil, nil, nil
+end
+
+-- The cached column; it never reads the API. nil: no column.
 local function historyColumn(): any?
-  return nil
+  return historyNode
 end
 
 -- Returns the command's seq: a request that expects an answer remembers it.
@@ -427,17 +489,31 @@ end
 
 function onOpen(context)
   isOpen = true
+  dropHistory()
   snapshot = noctalia.state.get(SNAPSHOT_KEY)
   notesTab.onOpen(noctalia.state.get(NOTES_KEY))
   tab = openingTab(context)
   query = ""
   inputKey += 1
+  refreshHistory()
   render()
 end
 
 function onClose()
   notesTab.onClose()
   isOpen = false
+  dropHistory()
+end
+
+-- The second tick (only after setWantsSecondTicks, only while open): read the
+-- history and draw only when the column changed.
+function update()
+  if not isOpen then
+    return
+  end
+  if refreshHistory() then
+    render()
+  end
 end
 
 -- Frame ticks run only while a NoteCard change waits to be saved.

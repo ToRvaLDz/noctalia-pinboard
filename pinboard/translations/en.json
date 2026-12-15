@@ -49,6 +49,18 @@
     "no_match": "No Fissati match \"{query}\"",
     "no_match_hint": "Image Fissati are hidden while searching.",
     "no_wl_clipboard": "wl-clipboard is not installed: only text can be pinned and image Fissati can't be copied back. Install wl-clipboard to enable images.",
+    "history_title": "Clipboard history",
+    "history_pin": "Pin to Fissati",
+    "history_locked": "Locked in Noctalia's clipboard panel",
+    "history_image": "Image · {size}",
+    "history_image_hint": "To pin it, copy the image again and use \"Pin current clipboard\"",
+    "history_empty_title": "The clipboard history is empty",
+    "history_empty_hint": "Text and images you copy appear here.",
+    "history_more": {
+      "one": "{count} more entry in Noctalia's clipboard panel",
+      "other": "{count} more entries in Noctalia's clipboard panel"
+    },
+    "history_locked_full": "Recent copies are not shown: locked entries fill the list. See Noctalia's clipboard panel.",
     "copy": "Copy",
     "delete": "Delete",
     "open": "Open",
