@@ -57,4 +57,83 @@ function M.read(result, maxBytes)
   return "ok", text
 end
 
+local VERDICTS = {
+  empty = { "notify.selection_empty", false },
+  too_large = { "notify.selection_too_large", true },
+  not_text = { "notify.selection_not_text", true },
+  failed = { "notify.selection_failed", true },
+}
+
+-- Every id a new card must avoid: tombstones and placeholders included, and
+-- the ones note-new handed out.
+local function takenIds(store)
+  local taken = {}
+  for _, entry in ipairs(store.full) do
+    taken[entry.id] = true
+  end
+  for id in pairs(store.reserved) do
+    taken[id] = true
+  end
+  return taken
+end
+
+local function create(ctx, d, text)
+  local nc = d.nc
+  local id = d.pins.newId(nc.nowMs(), d.rand, takenIds(d.notesStore))
+  if id == nil then
+    nc.log("note-from-selection: no free id")
+    return d.notify("notify.save_failed", nil, true)
+  end
+  local now = math.floor(nc.nowMs())
+  local card = {
+    id = id,
+    title = d.notes.titleFrom(text),
+    body = text,
+    color = d.notes.DEFAULT_COLOR,
+    created = now,
+    updated = now,
+  }
+  local outcome = d.notesStore:create(card, 1)
+  if outcome == "created" then
+    if ctx.alive() then
+      d.publishNotes()
+      d.notify("notify.note_from_selection", nil, false)
+    end
+  elseif outcome == "limit" then
+    d.notify("notify.notes_limit", { limit = d.notes.MAX_CARDS }, true)
+  elseif outcome == "blocked" then
+    d.notify("notify.notes_unreadable", nil, true)
+  elseif outcome == "exists" then
+    nc.log("note-from-selection: id " .. id .. " is taken")
+    d.notify("notify.save_failed", nil, true)
+  end
+  -- "failed": the store already notified it
+end
+
+local function onResult(ctx, d, result)
+  local verdict, text = M.read(result, d.notes.MAX_BODY_BYTES)
+  if verdict == "ok" then
+    create(ctx, d, text)
+  else
+    local rule = VERDICTS[verdict]
+    local subst = verdict == "too_large" and { limit = d.notes.MAX_BODY_BYTES // 1024 } or nil
+    d.notify(rule[1], subst, rule[2])
+  end
+  ctx.done()
+end
+
+function M.run(ctx, d)
+  -- No clipboardText() fallback: that is the Appunto, not the Selezione.
+  if not d.nc.commandExists("wl-paste") then
+    d.notify("notify.selection_no_wl_paste", nil, false)
+    return ctx.done()
+  end
+  local started = d.nc.runAsync(M.COMMAND, ctx.guard(function(result)
+    onResult(ctx, d, result)
+  end), M.TIMEOUT_MS)
+  if not started then
+    onResult(ctx, d, nil)
+  end
+end
+
 return M

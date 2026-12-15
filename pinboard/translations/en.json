@@ -23,6 +23,12 @@
     "notes_unreadable": "The NoteCards could not be read; saving is disabled until it is fixed and Noctalia is restarted",
     "notes_limit": "Limit of {limit} NoteCards reached: delete one to add another",
     "note_too_large": "The NoteCard is too large: the last change was not saved",
+    "note_from_selection": "NoteCard created from the selection",
+    "selection_empty": "No text is selected",
+    "selection_no_wl_paste": "wl-paste is missing: install wl-clipboard to use the selection",
+    "selection_too_large": "The selection is over the {limit} KiB limit of a NoteCard: nothing was created",
+    "selection_not_text": "The selection is not valid text: nothing was created",
+    "selection_failed": "Could not read the selection",
     "notes_exported": {
       "one": "Exported {count} NoteCard to {dir}",
       "other": "Exported {count} NoteCards to {dir}"

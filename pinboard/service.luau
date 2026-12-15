@@ -45,6 +45,8 @@
 --     (noctalia-v5 v5.7.0, luau_host.cpp:3260-3262, plugin_state_store.cpp:12-30,
 --     script_runtime.cpp:639-646, 717-760).
 --   noctalia msg plugin torvaldz/pinboard:service all note-export-all
+--   noctalia msg plugin torvaldz/pinboard:service all note-from-selection
+--     a new NoteCard from the primary selection, at the top of the Bacheca
 --
 -- Logic lives in lib/*.luau as injected leaves so it can be tested under the
 -- luau CLI; this file only wires them to the host.
@@ -57,6 +59,7 @@ local capture = require("./lib/capture.luau")
 local notes = require("./lib/notes.luau")
 local NotesStore = require("./lib/notes_store.luau")
 local export = require("./lib/export.luau")
+local selection = require("./lib/selection.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
@@ -395,6 +398,22 @@ local function noteMoveJob(cmd)
   end
 end
 
+-- The job builds its own table: `deps` belongs to the Fissati (its publish and
+-- store are the pins'), and a card must raise pinboard.notes instead.
+local function noteFromSelectionJob()
+  return function(ctx)
+    selection.run(ctx, {
+      nc = noctalia,
+      notesStore = notesStore,
+      notes = notes,
+      pins = pins,
+      rand = random32,
+      notify = notify,
+      publishNotes = publishNotes,
+    })
+  end
+end
+
 -- The host gives one callback 25 ms of thread CPU (luau_host.cpp:4009-4015,
 -- script_runtime.cpp:54), and 300 files cost 12 to 14 ms in native file calls
 -- alone. An export therefore writes EXPORT_SLICE_CARDS cards per callback and
@@ -525,6 +544,8 @@ local function noteJob(cmd, src, seq)
     return noteMoveJob(cmd)
   elseif action == "note-export" then
     return noteExportJob(cmd.id)
+  elseif action == "note-from-selection" then
+    return noteFromSelectionJob()
   end
   return noteExportAllJob()
 end
