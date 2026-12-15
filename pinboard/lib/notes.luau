@@ -96,22 +96,41 @@ function M.isStaleTmp(name)
   return id ~= nil and validId(id)
 end
 
--- The first PREVIEW_BYTES bytes of a body, backed up to a UTF-8 boundary so a
--- character is never split. A full body never travels on pinboard.notes.
-function M.summaryPreview(body)
-  if #body <= M.PREVIEW_BYTES then
-    return body
+-- `s` cut to at most maxBytes bytes, backed up to a UTF-8 boundary so a
+-- character is never split.
+function M.cutUtf8(s, maxBytes)
+  if #s <= maxBytes then
+    return s
   end
-  local cut = M.PREVIEW_BYTES
+  local cut = maxBytes
   -- the byte after the cut is a continuation byte: the character began earlier
   while cut > 0 do
-    local byte = body:byte(cut + 1)
+    local byte = s:byte(cut + 1)
     if byte < 0x80 or byte >= 0xC0 then
       break
     end
     cut -= 1
   end
-  return body:sub(1, cut)
+  return s:sub(1, cut)
+end
+
+-- The first PREVIEW_BYTES bytes of a body, never splitting a character. A full
+-- body never travels on pinboard.notes.
+function M.summaryPreview(body)
+  return M.cutUtf8(body, M.PREVIEW_BYTES)
+end
+
+-- A title for text that has none: its first line only. Each run of whitespace
+-- or control bytes becomes one space, so a CRLF, a tab or a stray control byte
+-- never reaches a title field. A blank first line gives "" (shown as
+-- "Untitled"): the line after it is body, not title. No ellipsis, since the
+-- body keeps the whole line.
+function M.titleFrom(text)
+  local line = text:match("^[^\n\r]*")
+  local clean = line:gsub("[%s%c]+", " ")
+  clean = clean:gsub("^ ", "")
+  clean = M.cutUtf8(clean, M.MAX_TITLE_BYTES)
+  return (clean:gsub(" $", ""))
 end
 
 local function validText(s)

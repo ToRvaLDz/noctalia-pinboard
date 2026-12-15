@@ -102,6 +102,44 @@ T.test("summaryPreview never splits a multi-byte character", function()
   T.eq({ #out, utf8.len(out) }, { 300, 75 })
 end)
 
+T.test("cutUtf8 keeps a short text and backs up to a character boundary", function()
+  T.eq(notes.cutUtf8("abc", 3), "abc")
+  T.eq(notes.cutUtf8("abcd", 3), "abc")
+  T.eq(notes.cutUtf8("ab€", 3), "ab")
+  T.eq(notes.cutUtf8("ab€", 5), "ab€")
+  T.eq(notes.cutUtf8("€", 2), "")
+end)
+
+T.test("titleFrom takes the first line only", function()
+  T.eq(notes.titleFrom("Shopping\nmilk\neggs"), "Shopping")
+  T.eq(notes.titleFrom("Shopping"), "Shopping")
+  T.eq(notes.titleFrom("Shopping\n"), "Shopping")
+  T.eq(notes.titleFrom("Shopping\r\nmilk"), "Shopping")
+  T.eq(notes.titleFrom("Shopping\rmilk"), "Shopping")
+end)
+
+T.test("titleFrom gives an empty title for a blank first line, whatever follows", function()
+  T.eq(notes.titleFrom("\nreal text"), "")
+  T.eq(notes.titleFrom("   \t \nreal text"), "")
+  T.eq(notes.titleFrom("\r\nreal text"), "")
+  T.eq(notes.titleFrom(""), "")
+end)
+
+T.test("titleFrom turns each run of whitespace or control bytes into one space", function()
+  T.eq(notes.titleFrom("  a \t\t b\1\2c  "), "a b c")
+  T.eq(notes.titleFrom("a\127b"), "a b")
+end)
+
+T.test("titleFrom cuts at 256 bytes on a character boundary and trims the end", function()
+  T.eq(#notes.titleFrom(string.rep("a", 256)), 256)
+  T.eq(#notes.titleFrom(string.rep("a", 300)), 256)
+  -- 255 ASCII bytes then "€": the cut at 256 falls inside it
+  T.eq(notes.titleFrom(string.rep("a", 255) .. "€"), string.rep("a", 255))
+  -- the cut leaves a space at the end: trimmed again
+  T.eq(notes.titleFrom(string.rep("a", 255) .. " b"), string.rep("a", 255))
+  T.truthy(notes.fitsCaps(notes.titleFrom(string.rep("€", 200)), ""))
+end)
+
 local function card(id, over)
   local c = { id = id, title = "T " .. id:sub(-1), body = "body", color = "green", created = 100, updated = 200 }
   for k, v in pairs(over or {}) do
