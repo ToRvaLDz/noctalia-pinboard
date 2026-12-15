@@ -237,4 +237,33 @@ T.test("a pin stopped between its steps says so and keeps the stored Fissati", f
   T.truthy(stopped >= 3, "check, dedup and publish were stopped")
 end)
 
+T.test("a pin stopped at the write of its text or at the save says so, and loses nothing", function()
+  local steps = {
+    { "writeFile", function(path)
+      return path:find("/texts/", 1, true) ~= nil
+    end },
+    { "renameFile", function(_, to)
+      return to:find("/texts/", 1, true) ~= nil
+    end },
+    { "writeFile", function(path)
+      return path:find("/pins.json", 1, true) ~= nil
+    end },
+    { "renameFile", function(_, to)
+      return to:find("/pins.json", 1, true) ~= nil
+    end },
+  }
+  for i, step in ipairs(steps) do
+    local h, svc = boot({ text(A), text(B) })
+    h.runner = clipboardRunner("fresh")
+    h:killAfter("service", step[1], step[2])
+    svc:ipc("pin")
+    h:drain()
+    T.eq({ h.kill, bodies(h) }, { nil, { "notify.operation_failed" } }, "step " .. i)
+    local old = { "text " .. A, "text " .. B }
+    -- before its text has its name nothing is kept; after it, the text is
+    local want = i == 1 and old or { "fresh", table.unpack(old) }
+    T.eq({ h:storedTexts(), h:snapshot().count, #h:storedIds() }, { want, #want, #want }, "step " .. i)
+  end
+end)
+
 T.finish()
