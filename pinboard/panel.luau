@@ -40,8 +40,9 @@ local query = ""
 local inputKey = 0
 local seq = 0
 -- The search, answered by the service. needle: what is looked for, "" without a
--- search. found: the last answer { ids = set, count, query }, nil before the first
--- one; its rows stay until the next answer. searchSeq: the latest request.
+-- search. found: the last answer { ids = set, count, query, partial }, nil before
+-- the first one; its rows stay until the next answer. A query that is too long has
+-- no answer, its found is { ids = {}, count = 0, tooLong = true }. searchSeq: the latest request.
 local needle = ""
 local found = nil
 local searchSeq = 0
@@ -265,16 +266,16 @@ local function requestSearch(text)
   noctalia.state.set(SEARCH_KEY, { query = text, seq = searchSeq, src = "panel" })
 end
 
--- A query over the limit matches nothing and is never sent: folding or encoding
--- a pasted 1 MiB text would use up the panel's CPU budget.
+-- A query over the limit is never sent: searching it would use up the service's
+-- CPU budget, and folding or encoding a pasted 1 MiB text the panel's.
 local function onQuery(text)
   local before = needle
   local tooLong = #text > search.MAX_QUERY_BYTES
   query = text
   needle = tooLong and text or search.needle(text)
   if tooLong then
-    found = { ids = {}, count = 0, query = text }
-  elseif needle == "" then
+    found = { ids = {}, count = 0, tooLong = true }
+  elseif needle == "" or (found ~= nil and found.tooLong) then
     found = nil
   end
   if needle ~= "" or before ~= "" then
@@ -298,7 +299,7 @@ local function onSearchResult(answer)
   for _, id in ipairs(answer.ids or {}) do
     ids[id] = true
   end
-  found = { ids = ids, count = #(answer.ids or {}), query = search.trim(query) }
+  found = { ids = ids, count = #(answer.ids or {}), query = search.trim(query), partial = answer.partial == true }
   render()
 end
 
@@ -416,9 +417,9 @@ local function searchField(enabled)
   })
 end
 
-local function banner()
+local function banner(key, text)
   return ui.row({
-    key = "banner",
+    key = key,
     fill = "tertiary_container",
     radius = 10,
     paddingH = 12,
@@ -427,7 +428,7 @@ local function banner()
     align = "start",
   }, {
     ui.glyph({ name = "alert-triangle", size = 16, color = "on_tertiary_container" }),
-    ui.label({ text = tr("panel.no_wl_clipboard"), fontSize = 12, color = "on_tertiary_container", flexGrow = 1 }),
+    ui.label({ text = text, fontSize = 12, color = "on_tertiary_container", flexGrow = 1 }),
   })
 end
 
@@ -554,6 +555,23 @@ local function pinList(list, draggable)
   return ui.scroll({ key = "list", flexGrow = 1 }, view.capChildren(ui, children, "grp"))
 end
 
+-- Nothing to list: the query is too long, some texts were not searched, or no
+-- Fissato matches.
+local function noRows()
+  if found.tooLong then
+    return stateBlock("search", 40, "on_surface_variant/0.6", tr("panel.query_too_long"))
+  elseif found.partial then
+    return stateBlock("alert-triangle", 40, "on_surface_variant/0.6", tr("panel.search_incomplete"))
+  end
+  return stateBlock(
+    "search",
+    40,
+    "on_surface_variant/0.6",
+    tr("panel.no_match", { query = view.flatPreview(found.query) }),
+    tr("panel.no_match_hint")
+  )
+end
+
 -- The area under the search field: loading, unreadable, empty, no match or the list.
 local function pinsBody()
   if not isReady() then
@@ -572,13 +590,7 @@ local function pinsBody()
     return stateBlock("pin", 40, "on_surface_variant/0.6", tr("panel.empty_title"), tr("panel.empty_hint"))
   end
   if found ~= nil and found.count == 0 then
-    return stateBlock(
-      "search",
-      40,
-      "on_surface_variant/0.6",
-      tr("panel.no_match", { query = view.flatPreview(found.query) }),
-      tr("panel.no_match_hint")
-    )
+    return noRows()
   end
   local draggable = needle == ""
   return pinList(visiblePins(), draggable)
@@ -590,7 +602,10 @@ local function pinsTab(hasHistory)
   local usable = ready and not isBlocked()
   local body = { pinButton(usable), searchField(usable) }
   if ready and snapshot.imagesSupported == false then
-    table.insert(body, banner())
+    table.insert(body, banner("banner", tr("panel.no_wl_clipboard")))
+  end
+  if usable and found ~= nil and found.partial and found.count > 0 then
+    table.insert(body, banner("partial", tr("panel.search_incomplete")))
   end
   table.insert(body, pinsBody())
   return ui.column({ key = "tab-pins", flexGrow = 1, gap = 8 }, { tabBar(), table.unpack(body) })

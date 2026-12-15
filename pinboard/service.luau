@@ -17,7 +17,7 @@
 --
 --   pinboard.search = { query, seq, src }  the panel's search over the full
 --     texts; a newer request replaces the one before, an empty query stops it.
---   pinboard.search_result = { src, req, rev, ids }  its answer: src and req echo
+--   pinboard.search_result = { src, req, rev, ids, partial }  its answer: src and req echo
 --     the request, rev is the snapshot the ids belong to (lib/search.luau).
 --
 -- Commands (all serialised through one FIFO queue):

@@ -5,16 +5,19 @@
 -- service. A run belongs to one request over one list: a newer request or a
 -- changed list replaces it, and a read that comes back for a replaced run only
 -- lets the new one start.
--- Request { query, seq, src }, answer { src, req, rev, ids }: ids in list
--- order, req the seq of the request, rev the list the search ran on.
+-- Request { query, seq, src }, answer { src, req, rev, ids, partial }: ids in
+-- list order, req the seq of the request, rev the list the search ran on,
+-- partial = true when some text was not searched (nil otherwise).
 -- deps: list() -> pins, rev() -> n, read(pin, cb) -> false when refused, cb(text
 --       or nil), answer(result), now() -> ms, log(msg).
 local M = {}
 M.__index = M
 
--- A pasted query can be huge: a longer one is not sent by the panel and is
--- refused here.
-M.MAX_QUERY_BYTES = 4096
+-- A plain find can cost the size of the text times the size of the query: on 1
+-- MiB of one repeated character a debug host takes 14 ms for 256 bytes, 19 for
+-- 512 and 63 for 4096, of the 25 ms of one callback. The panel does not send a
+-- longer query, and it is refused here.
+M.MAX_QUERY_BYTES = 256
 -- The host drops the answer of a read when its mailbox is full.
 local LOST_READ_MS = 10000
 
@@ -81,7 +84,7 @@ end
 function M:restart()
   self.run = nil
   if self.wanted ~= nil then
-    self.run = { wanted = self.wanted, rev = self.deps.rev(), pins = self.deps.list(), at = 1, ids = {} }
+    self.run = { wanted = self.wanted, rev = self.deps.rev(), pins = self.deps.list(), at = 1, ids = {}, partial = nil }
   end
   if self.readAt == nil then
     self:step()
@@ -101,8 +104,12 @@ function M:step()
   if pin ~= nil then
     return self:read(run, pin)
   end
+  self:finish(run)
+end
+
+function M:finish(run)
   self.run, self.wanted = nil, nil
-  self.deps.answer({ src = run.wanted.src, req = run.wanted.seq, rev = run.rev, ids = run.ids })
+  self.deps.answer({ src = run.wanted.src, req = run.wanted.seq, rev = run.rev, ids = run.ids, partial = run.partial })
 end
 
 function M:read(run, pin)
@@ -114,8 +121,10 @@ function M:read(run, pin)
     end
     self.readAt = nil
     if run == self.run then
-      run.at += 1 -- first: a text whose match is stopped by the budget is not tried again
-      self:match(run, pin, text)
+      run.at += 1
+      if not self:match(run, pin, text) then
+        return self:finish(run)
+      end
     end
     self:step()
   end)
@@ -124,12 +133,27 @@ function M:read(run, pin)
   end
 end
 
+-- False when the match was stopped (by the CPU budget, which raises). The search
+-- ends there: five stopped callbacks in a minute make the host disable the
+-- whole service.
 function M:match(run, pin, text)
   if text == nil then
     self.deps.log("search: the text of " .. pin.id .. " cannot be read")
-  elseif string.lower(text):find(run.wanted.needle, 1, true) ~= nil then
+    run.partial = true
+    return true
+  end
+  local ok, hit = pcall(function()
+    return string.lower(text):find(run.wanted.needle, 1, true) ~= nil
+  end)
+  if not ok then
+    self.deps.log("search: stopped at the text of " .. pin.id)
+    run.partial = true
+    return false
+  end
+  if hit then
     table.insert(run.ids, pin.id)
   end
+  return true
 end
 
 -- Called from update(): goes on after a refused or lost read.
