@@ -186,7 +186,7 @@ T.test("a first run with no notes at all is ready and empty, not blocked", funct
 end)
 
 T.test("pinboard.notes carries summaries only: no body, a bounded preview", function()
-  local h = boot({ card(A, { body = string.rep("x", 60000) }), card(B) })
+  local h = boot({ card(A, { body = string.rep("x", 4000) }), card(B) })
   local raw = h.state[NOTES_KEY]
   T.eq(raw:find('"body"', 1, true), nil)
   T.falsy(raw:find(string.rep("x", 301), 1, true))
@@ -389,7 +389,7 @@ T.test("an over-cap save is rejected and notified, and the stored card is untouc
   local h, svc = boot({ card(A) })
   local panelSide = panel(h, svc)
   local before = noteFile(h, A)
-  panelSide.save(A, { body = string.rep("b", 65537) })
+  panelSide.save(A, { body = string.rep("b", 4097) })
   panelSide.save(A, { title = string.rep("t", 257) })
   panelSide.settle()
   T.eq(noteFile(h, A), before)

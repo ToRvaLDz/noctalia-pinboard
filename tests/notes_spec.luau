@@ -18,15 +18,15 @@ end)
 
 T.test("fitsCaps accepts exactly the cap and refuses one byte over, for the body", function()
   T.truthy(notes.fitsCaps("", string.rep("b", 4096)))
-  T.falsy(notes.fitsCaps("", string.rep("b", 65537)))
+  T.falsy(notes.fitsCaps("", string.rep("b", 4097)))
 end)
 
 T.test("fitsCaps counts bytes, not characters", function()
   -- "é" is two bytes: 128 of them fill the title cap, 129 do not
   T.truthy(notes.fitsCaps(string.rep("é", 128), ""))
   T.falsy(notes.fitsCaps(string.rep("é", 129), ""))
-  T.truthy(notes.fitsCaps("", string.rep("€", 21845)))
-  T.falsy(notes.fitsCaps("", string.rep("€", 21846)))
+  T.truthy(notes.fitsCaps("", string.rep("€", 1365)))
+  T.falsy(notes.fitsCaps("", string.rep("€", 1366)))
 end)
 
 T.test("fitsCaps refuses non-strings", function()
@@ -142,7 +142,7 @@ T.test("decodeCard refuses every off-schema record", function()
     with("title", "bad \xff utf8"),
     with("body", "bad \xc3 utf8"),
     with("title", string.rep("t", 257)),
-    with("body", string.rep("b", 65537)),
+    with("body", string.rep("b", 4097)),
     "text",
     5,
   }
@@ -273,7 +273,7 @@ end)
 
 T.test("parseSave names the reason: caps or invalid", function()
   T.eq({ notes.parseSave(payload({ title = string.rep("t", 257) })) }, { nil, "caps" })
-  T.eq({ notes.parseSave(payload({ body = string.rep("b", 65537) })) }, { nil, "caps" })
+  T.eq({ notes.parseSave(payload({ body = string.rep("b", 4097) })) }, { nil, "caps" })
   for i, over in ipairs({ { id = "../x" }, { id = 5 }, { title = 5 }, { body = false }, { color = 5 }, { create = "yes" }, { create = 1 } }) do
     local out, reason = notes.parseSave(payload(over))
     T.eq({ out, reason }, { nil, "invalid" }, "case " .. i)

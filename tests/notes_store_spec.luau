@@ -79,11 +79,11 @@ end)
 
 T.test("summaries carry no body and the preview is bounded", function()
   local nc, st = setup()
-  putCard(nc, card(A, { body = string.rep("x", 5000) }))
+  putCard(nc, card(A, { body = string.rep("x", 4000) }))
   runLoad(st, nc)
   local s = st:summaries()[1]
   T.eq(s, { id = A, title = "T a", preview = string.rep("x", 300), color = "green", created = 100, updated = 200, seq = 0 })
-  T.eq(st:body(A), string.rep("x", 5000))
+  T.eq(st:body(A), string.rep("x", 4000))
   T.eq(st:body(B), nil)
 end)
 
