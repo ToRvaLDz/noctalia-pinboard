@@ -59,12 +59,19 @@ end
 
 -- base.txt, base-2.txt, base-3.txt ... : the first name that is neither in
 -- `taken` (the names of the current batch) nor on disk (`exists(name)`).
-function M.uniqueName(base, taken, exists)
-  local name = base .. ".txt"
-  local n = 1
+-- `memo` (optional, one per batch: { next = {} }) remembers where each base's
+-- search got to. A name passed over was taken or on disk, so a later search
+-- for the same base starts there instead of at 1, which keeps a batch of
+-- equal titles linear in the cards plus the files already on disk.
+function M.uniqueName(base, taken, exists, memo)
+  local n = memo and memo.next[base] or 1
+  local name = n == 1 and base .. ".txt" or base .. "-" .. n .. ".txt"
   while taken[name] or exists(name) do
     n += 1
     name = base .. "-" .. n .. ".txt"
+  end
+  if memo then
+    memo.next[base] = n
   end
   return name
 end
@@ -74,12 +81,12 @@ function M.exportText(title, body)
   return title .. "\n\n" .. body
 end
 
-local function writeOne(nc, dir, item, taken)
+local function writeOne(nc, dir, item, taken, memo)
   local function exists(name)
     return nc.fileExists(dir .. "/" .. name)
   end
   local base = M.fileBase(item.title, item.fallback)
-  local name = M.uniqueName(base, taken, exists)
+  local name = M.uniqueName(base, taken, exists, memo)
   local tmp = dir .. "/." .. name .. ".tmp"
   local ok, err = nc.writeFile(tmp, M.exportText(item.title, item.body))
   if not ok then
@@ -92,7 +99,7 @@ local function writeOne(nc, dir, item, taken)
       break
     end
     taken[name] = true
-    name = M.uniqueName(base, taken, exists)
+    name = M.uniqueName(base, taken, exists, memo)
   end
   ok, err = nc.renameFile(tmp, dir .. "/" .. name)
   if not ok then
@@ -112,9 +119,9 @@ function M.writeAll(nc, dir, items)
   if not ok then
     return nil, tostring(err)
   end
-  local names, failed, taken = {}, 0, {}
+  local names, failed, taken, memo = {}, 0, {}, { next = {} }
   for _, item in ipairs(items) do
-    local name = writeOne(nc, dir, item, taken)
+    local name = writeOne(nc, dir, item, taken, memo)
     if name == nil then
       failed += 1
     else

@@ -192,4 +192,52 @@ T.test("writeAll counts a failed rename and removes its tmp", function()
   T.eq(nc.names(DIR), { "Good.txt" })
 end)
 
+-- Counts every fileExists the writer makes.
+local function countExists(nc)
+  local counter = { n = 0 }
+  local exists = nc.fileExists
+  nc.fileExists = function(path)
+    counter.n += 1
+    return exists(path)
+  end
+  return counter
+end
+
+T.test("writeAll searches names in linear time for many equal titles on a used folder", function()
+  local CARDS = 300
+  local nc = newNc()
+  nc.dirs[DIR] = true
+  -- an earlier export left Same.txt, Same-2.txt ... Same-300.txt behind
+  nc.fs[DIR .. "/Same.txt"] = "old"
+  for n = 2, CARDS do
+    nc.fs[DIR .. "/Same-" .. n .. ".txt"] = "old"
+  end
+  local items = {}
+  for i = 1, CARDS do
+    items[i] = { title = "Same", body = "b" .. i, fallback = "f" }
+  end
+  local counter = countExists(nc)
+  local res = export.writeAll(nc, DIR, items)
+  T.eq(res.failed, 0)
+  T.eq(#res.names, CARDS)
+  T.eq(res.names[1], "Same-301.txt")
+  T.eq(res.names[CARDS], "Same-600.txt")
+  -- one pass over the existing files, then about two checks per card
+  T.truthy(counter.n <= 4 * (CARDS + CARDS), "fileExists calls: " .. counter.n)
+end)
+
+T.test("writeAll searches names in linear time for many untitled cards", function()
+  local CARDS = 300
+  local nc = newNc()
+  local items = {}
+  for i = 1, CARDS do
+    items[i] = { title = "", body = "b", fallback = "Untitled" }
+  end
+  local counter = countExists(nc)
+  local res = export.writeAll(nc, DIR, items)
+  T.eq(#res.names, CARDS)
+  T.eq(res.names[CARDS], "Untitled-300.txt")
+  T.truthy(counter.n <= 4 * CARDS, "fileExists calls: " .. counter.n)
+end)
+
 T.finish()
