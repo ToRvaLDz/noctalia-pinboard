@@ -12,6 +12,11 @@
 --     widget watches this key and never decodes the whole snapshot. A reload
 --     leaves the previous value in place until the new service is ready.
 --
+--   pinboard.search = { query, seq, src }  the panel's search over the full
+--     texts; a newer request replaces the one before, an empty query stops it.
+--   pinboard.search_result = { src, req, rev, ids }  its answer: src and req echo
+--     the request, rev is the snapshot the ids belong to (lib/search.luau).
+--
 -- Commands (all serialised through one FIFO queue):
 --   noctalia msg plugin torvaldz/pinboard:service all pin
 --   noctalia msg plugin torvaldz/pinboard:service all delete <id>
@@ -69,6 +74,7 @@ local clip = require("./lib/clipboard.luau")
 local Queue = require("./lib/queue.luau")
 local Storage = require("./lib/storage.luau")
 local capture = require("./lib/capture.luau")
+local Search = require("./lib/search.luau")
 local notes = require("./lib/notes.luau")
 local NotesStore = require("./lib/notes_store.luau")
 local export = require("./lib/export.luau")
@@ -80,6 +86,8 @@ local NOTES_KEY = "pinboard.notes"
 local NOTE_BODY_KEY = "pinboard.note_body"
 local NOTE_SAVE_KEY = "pinboard.note_save"
 local COUNT_KEY = "pinboard.count"
+local SEARCH_KEY = "pinboard.search"
+local SEARCH_RESULT_KEY = "pinboard.search_result"
 -- The src of the bar widget's pin command; only its pins get a success notification.
 local WIDGET_SRC = "widget"
 -- The manifest default; used when the setting reads as empty.
@@ -104,6 +112,25 @@ local function notify(key, subst, isError, options)
   send(noctalia.tr("notify.title"), noctalia.tr(key, subst), options)
 end
 
+-- Runs outside the job queue: it only reads, and a change of the list starts it
+-- over (publish).
+local search = Search.new({
+  list = function()
+    return store ~= nil and store.list or {}
+  end,
+  rev = function()
+    return rev
+  end,
+  read = function(pin, cb)
+    return store:readText(pin, cb)
+  end,
+  answer = function(result)
+    noctalia.state.set(SEARCH_RESULT_KEY, result)
+  end,
+  now = noctalia.nowMs,
+  log = noctalia.log,
+})
+
 -- One publish per completed operation; every publish writes one log line.
 local function publish()
   rev += 1
@@ -121,6 +148,7 @@ local function publish()
   noctalia.log(
     string.format("publish rev=%d ready=%s imagesSupported=%s count=%d", rev, tostring(ready), tostring(imagesSupported), #list)
   )
+  search:listChanged()
 end
 
 -- Summaries of the held cards. No store (no data dir) is the error state.
@@ -679,6 +707,10 @@ end
 -- content writes nothing (notes_store applySave).
 noctalia.state.watch(NOTE_SAVE_KEY, onNoteSave)
 
+noctalia.state.watch(SEARCH_KEY, function(payload)
+  search:request(payload)
+end)
+
 noctalia.setUpdateInterval(WATCHDOG_TICK_MS)
 publish()
 local started = startStore()
@@ -708,6 +740,7 @@ end
 function update()
   queue:expire()
   runLater()
+  search:tick()
 end
 
 function onIpc(event, payload)

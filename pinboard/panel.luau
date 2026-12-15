@@ -18,12 +18,15 @@ local notesView = require("./lib/notes_view.luau")
 local NotesTab = require("./lib/notes_tab.luau")
 local history = require("./lib/history.luau")
 local historyView = require("./lib/history_view.luau")
+local search = require("./lib/search.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
 local NOTES_KEY = "pinboard.notes"
 local NOTE_BODY_KEY = "pinboard.note_body"
 local TAB_KEY = "pinboard.open_tab"
+local SEARCH_KEY = "pinboard.search"
+local SEARCH_RESULT_KEY = "pinboard.search_result"
 local TAB_PINS = "pins"
 local TAB_NOTES = "notes"
 local DRAG_TYPE = "pinboard-pin"
@@ -36,8 +39,12 @@ local tab = TAB_PINS
 local query = ""
 local inputKey = 0
 local seq = 0
-local searchIndex = {}
-local searchIndexRev = nil
+-- The search, answered by the service. needle: what is looked for, "" without a
+-- search. found: the last answer { ids = set, count, query }, nil before the first
+-- one; its rows stay until the next answer. searchSeq: the latest request.
+local needle = ""
+local found = nil
+local searchSeq = 0
 local dataDir = nil
 -- History column state, all dropped on close: the last list read, its change
 -- key and the built column (so typing or dragging never reads the API).
@@ -249,19 +256,60 @@ local function isReady()
   return type(snapshot) == "table" and snapshot.ready == true
 end
 
-local function visiblePins()
-  if not isReady() then
-    return {}
+local function requestSearch(text)
+  searchSeq = view.nextSeq(noctalia.state.get(SEARCH_KEY), "panel", searchSeq)
+  noctalia.state.set(SEARCH_KEY, { query = text, seq = searchSeq, src = "panel" })
+end
+
+-- A query over the limit matches nothing and is never sent: folding or encoding
+-- a pasted 1 MiB text would use up the panel's CPU budget.
+local function onQuery(text)
+  local before = needle
+  local tooLong = #text > search.MAX_QUERY_BYTES
+  query = text
+  needle = tooLong and text or search.needle(text)
+  if tooLong then
+    found = { ids = {}, count = 0, query = text }
+  elseif needle == "" then
+    found = nil
   end
+  if needle ~= "" or before ~= "" then
+    requestSearch(tooLong and "" or text)
+  end
+  render()
+end
+
+-- The answer counts only for the latest request and for the list on screen.
+local function onSearchResult(answer)
+  if type(answer) ~= "table" or answer.src ~= "panel" then
+    return
+  end
+  if answer.req ~= searchSeq then
+    return
+  end
+  if answer.rev ~= snapshotRev() then
+    return
+  end
+  local ids = {}
+  for _, id in ipairs(answer.ids or {}) do
+    ids[id] = true
+  end
+  found = { ids = ids, count = #(answer.ids or {}), query = search.trim(query) }
+  render()
+end
+
+local function visiblePins()
   local list = snapshot.pins or {}
-  if pins.trim(query) == "" then
+  if found == nil then
     return list
   end
-  if searchIndexRev ~= snapshot.rev then
-    searchIndex = view.buildIndex(list)
-    searchIndexRev = snapshot.rev
+  local out = {}
+  for _, pin in ipairs(list) do
+    if found.ids[pin.id] then
+      table.insert(out, pin)
+    end
   end
-  return view.filter(list, searchIndex, query)
+  return out
 end
 
 -- Centered message used by the loading, empty, no-match and Note states.
@@ -359,10 +407,7 @@ local function searchField(enabled)
       frameVisible = false,
       focus = true,
       enabled = enabled,
-      onChange = function(text)
-        query = text
-        render()
-      end,
+      onChange = onQuery,
     }),
   })
 end
@@ -513,17 +558,17 @@ local function pinsBody()
   if #(snapshot.pins or {}) == 0 then
     return stateBlock("pin", 40, "on_surface_variant/0.6", tr("panel.empty_title"), tr("panel.empty_hint"))
   end
-  local list = visiblePins()
-  if #list == 0 then
+  if found ~= nil and found.count == 0 then
     return stateBlock(
       "search",
       40,
       "on_surface_variant/0.6",
-      tr("panel.no_match", { query = view.flatPreview(pins.trim(query)) }),
+      tr("panel.no_match", { query = view.flatPreview(found.query) }),
       tr("panel.no_match_hint")
     )
   end
-  return pinList(list, pins.trim(query) == "")
+  local draggable = needle == ""
+  return pinList(visiblePins(), draggable)
 end
 
 -- hasHistory tells a tab whether the history column takes part of the width.
@@ -567,8 +612,13 @@ notesTab = NotesTab.new({
 noctalia.state.watch(SNAPSHOT_KEY, function(value)
   snapshot = value
   settlePin()
+  if isOpen and isReady() and needle ~= "" and #query <= search.MAX_QUERY_BYTES then
+    requestSearch(query) -- the answer for the list before this one is dropped
+  end
   render()
 end)
+
+noctalia.state.watch(SEARCH_RESULT_KEY, onSearchResult)
 
 noctalia.state.watch(NOTES_KEY, function(value)
   notesTab.onNotes(value)
@@ -596,7 +646,7 @@ function onOpen(context)
   snapshot = noctalia.state.get(SNAPSHOT_KEY)
   notesTab.onOpen(noctalia.state.get(NOTES_KEY))
   tab = openingTab(context)
-  query = ""
+  query, needle, found = "", "", nil
   inputKey += 1
   refreshHistory()
   render()
@@ -605,6 +655,10 @@ end
 function onClose()
   notesTab.onClose()
   isOpen = false
+  if needle ~= "" then
+    requestSearch("") -- stops a search nobody looks at
+    needle, found = "", nil
+  end
   copyToken += 1
   dropHistory()
 end

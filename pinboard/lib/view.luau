@@ -1,5 +1,5 @@
 --!nonstrict
--- Pure view helpers for the panel: previews, search, drag slots, the command
+-- Pure view helpers for the panel: previews, drag slots, the command
 -- seq and the pane layout. No host access and no requires: the host's `ui`
 -- table is passed in where a tree is built.
 local M = {}
@@ -144,41 +144,6 @@ function M.summaryPreview(text)
     flat = flat:gsub("%c", " ")
   end
   return flat
-end
-
-local function trim(s)
-  local r = s:gsub("^%s+", "")
-  r = r:gsub("%s+$", "")
-  return r
-end
-
--- id -> lowercase text of every text pin. Built once per snapshot rev, so a
--- keystroke only runs plain finds. Case folding is ASCII only.
-function M.buildIndex(pins)
-  local index = {}
-  for _, pin in ipairs(pins) do
-    if pin.kind == "text" then
-      index[pin.id] = string.lower(pin.text)
-    end
-  end
-  return index
-end
-
--- An empty query shows everything. Otherwise only text pins that contain the
--- query (plain find, so pattern characters are literal); images are hidden.
-function M.filter(pins, index, query)
-  local needle = string.lower(trim(query))
-  if needle == "" then
-    return pins
-  end
-  local out = {}
-  for _, pin in ipairs(pins) do
-    local haystack = index[pin.id]
-    if haystack ~= nil and haystack:find(needle, 1, true) ~= nil then
-      table.insert(out, pin)
-    end
-  end
-  return out
 end
 
 -- Drop zone values around the rows: one gap before each row and one after the
