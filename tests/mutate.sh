@@ -44,6 +44,10 @@ host_interrupt_spec.luau|service|  notify("notify.operation_failed", nil, true)|
 host_interrupt_spec.luau|service|    queue:pushFront(loadJob("reload"), LOAD_JOB)|
 host_interrupt_spec.luau|service|    store:block()|
 host_texts_spec.luau|service|    if text == nil or #text ~= pin.size then -- gone, or changed by hand|    if text == nil then
+host_texts_spec.luau|service|    store:tick()|
+host_texts_spec.luau|service|    elseif outcome == "removed" and ctx.alive() then|    elseif false then
+host_search_spec.luau|panel|  if found.tooLong then|  if false then
+host_search_spec.luau|panel|  elseif found.partial then|  elseif false then
 host_history_panel_spec.luau|panel|  return top.size == pending.size|  return true
 host_notes_spec.luau|service|  notifyDeleted = notifyNoteDeleted,|  notifyDeleted = notifyDeleted,
 host_notes_selection_spec.luau|service|  elseif cmd.action:sub(1, 5) == "note-" then|  elseif false then

@@ -59,6 +59,33 @@ T.test("copy: a text file changed by hand or gone is an error, not a wrong copy"
   T.eq({ #h.copies, h.notes[1].body }, { 0, "notify.copy_failed" })
 end)
 
+T.test("delete: a Fissato whose file is gone goes at once, without an Undo that could not work", function()
+  local h, svc = boot({ text(A, "a"), text(B, "b") })
+  h.nc.fs[textFile(h, A)] = nil
+  svc:ipc("delete", A)
+  h:drain()
+  T.eq({ h:snapshot().count, h:storedIds(), #h.notes }, { 1, { B }, 0 })
+end)
+
+T.test("pin: with every read slot taken the duplicate is still found, at the next tick", function()
+  local h, svc = boot({ text(A, "a"), text(B, "b") })
+  h:setHistory({ { id = "e1", text = "b" } })
+  local read, refused = svc.nc.readFileAsync, 0
+  svc.nc.readFileAsync = function(path, cb)
+    if refused == 0 then
+      refused += 1
+      return false
+    end
+    return read(path, cb)
+  end
+  svc:ipc("pin-history", "e1")
+  h:drain()
+  T.eq({ h:storedIds(), refused }, { { A, B }, 1 })
+  h:advance(1000)
+  h:drain()
+  T.eq({ h:storedIds(), h:storedTexts(), #h.notes }, { { B, A }, { "b", "a" }, 0 })
+end)
+
 T.test("the snapshot has the size and the summary of a text, never the text", function()
   local h = boot({ text(A, string.rep("a", 1000)) })
   T.eq(h:snapshot().pins, {
