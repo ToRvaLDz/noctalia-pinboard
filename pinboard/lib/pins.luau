@@ -334,34 +334,4 @@ function M.parseCommand(action, id, arg)
   return nil, "unknown action"
 end
 
-local MAX_SRC_LEN = 16
-
-local function validSeq(seq)
-  return type(seq) == "number" and seq >= 1 and seq < math.huge and seq == math.floor(seq)
-end
-
--- Per-writer seq gate. lastBySrc maps a source ("" when the command has none)
--- to its last accepted seq. Returns (accepted, newMap); the input is never
--- mutated, and a refused command returns an equal copy.
-function M.acceptSeq(lastBySrc, cmd)
-  local out = {}
-  for src, seq in pairs(lastBySrc) do
-    out[src] = seq
-  end
-  if type(cmd) ~= "table" or not validSeq(cmd.seq) then
-    return false, out
-  end
-  local src = cmd.src
-  if src == nil then
-    src = ""
-  elseif type(src) ~= "string" or #src > MAX_SRC_LEN or src:find("^%l+$") == nil then
-    return false, out
-  end
-  if cmd.seq <= (out[src] or 0) then
-    return false, out
-  end
-  out[src] = cmd.seq
-  return true, out
-end
-
 return M

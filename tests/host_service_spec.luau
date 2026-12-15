@@ -1,7 +1,7 @@
 --!nonstrict
 -- The real pinboard/service.luau against the fake host (tests/fake_host.luau):
 -- startup, every command through the pinboard.cmd path and the IPC seam, the
--- atomic save, the per-writer seq gate, the job queue and its expiry, copy
+-- atomic save, command delivery without a seq gate, the job queue and its expiry, copy
 -- failures and the pin flow. Run it through tests/run.sh, which hands the
 -- entry sources in.
 local T = require("./assert")
@@ -336,27 +336,47 @@ T.test("atomic save: a failed tmp write attempts no rename and keeps pins.json",
   T.eq(ids(h:snapshot().pins), { A, B, C })
 end)
 
--- Per-writer seq ----------------------------------------------------------
+-- Command delivery: no seq gate ------------------------------------------
 
-T.test("seq: only a seq above the last one of that writer runs, another writer is independent", function()
+T.test("a command runs whatever its seq: two writers sending the same seq, or none, both run", function()
   local h, svc = boot({ text(A), text(B), text(C) })
-  local function put(src, seq, id, anchor)
-    svc.nc.state.set(CMD_KEY, { action = "move", id = id, arg = "before:" .. anchor, seq = seq, src = src })
+  local function put(cmd)
+    svc.nc.state.set(CMD_KEY, cmd)
     h:drain()
   end
-  put("panel", 1, C, A)
+  put({ action = "move", id = C, arg = "before:" .. A, seq = 1, src = "panel" })
   T.eq(h:storedIds(), { C, A, B })
-  put("panel", 1, B, C)
-  T.eq(h:storedIds(), { C, A, B }, "the same seq again is ignored")
-  put("panel", 2, B, C)
-  T.eq(h:storedIds(), { B, C, A })
-  put("panel", 1, A, B)
-  T.eq(h:storedIds(), { B, C, A }, "a lower seq is ignored")
-  put("widget", 1, A, B)
-  T.eq(h:storedIds(), { A, B, C }, "another writer with a lower seq still runs")
+  put({ action = "move", id = B, arg = "before:" .. C, seq = 1, src = "widget" })
+  T.eq(h:storedIds(), { B, C, A }, "another writer with the same seq runs")
+  put({ action = "move", id = A, arg = "before:" .. B, seq = 1, src = "widget" })
+  T.eq(h:storedIds(), { A, B, C }, "the same writer with the same seq runs")
+  put({ action = "move", id = C, arg = "before:" .. A, src = "widget" })
+  T.eq(h:storedIds(), { C, A, B }, "a command without a seq runs")
+  put({ action = "move", id = B, arg = "before:" .. C, seq = 0, src = "panel" })
+  T.eq(h:storedIds(), { B, C, A }, "a lower seq than the last one runs")
 end)
 
-T.test("seq: a command already in the store at start is not replayed", function()
+T.test("a lone reload of the panel after another writer took the key does not drop its next click", function()
+  local h, svc = boot({ text(A), text(B) })
+  svc.nc.state.set(CMD_KEY, { action = "move", id = B, arg = "before:" .. A, seq = 7, src = "panel" })
+  h:drain()
+  svc.nc.state.set(CMD_KEY, { action = "dump", src = "widget" })
+  h:drain()
+  svc.nc.state.set(CMD_KEY, { action = "move", id = A, arg = "before:" .. B, seq = 1, src = "panel" })
+  h:drain()
+  T.eq(h:storedIds(), { A, B })
+end)
+
+T.test("a command that is not a table is ignored", function()
+  local h, svc = boot({ text(A) })
+  svc.nc.state.set(CMD_KEY, 7)
+  svc.nc.state.set(CMD_KEY, "delete")
+  h:drain()
+  T.eq(h:storedIds(), { A })
+  T.eq(#h.notes, 0)
+end)
+
+T.test("a command already in the store at start is not replayed", function()
   local h = FakeHost.new(ENTRIES)
   h:seedPins({ text(A), text(B) })
   h:setState(CMD_KEY, { action = "delete", id = A, seq = 5, src = "panel" })
@@ -366,21 +386,22 @@ T.test("seq: a command already in the store at start is not replayed", function(
   T.eq(#h.notes, 0)
   svc.nc.state.set(CMD_KEY, { action = "delete", id = A, seq = 5, src = "panel" })
   h:drain()
-  T.eq(h:storedIds(), { A, B }, "the stored seq counts as seen")
-  svc.nc.state.set(CMD_KEY, { action = "delete", id = A, seq = 6, src = "panel" })
-  h:drain()
-  T.eq(h:storedIds(), { B })
+  T.eq(h:storedIds(), { B }, "the same command sent again is a new click")
 end)
 
-T.test("seq: the gate starts over with a reload only through the stored command", function()
+T.test("a command stored before a reload is not replayed by it", function()
   local h, svc = boot({ text(A), text(B) })
   svc.nc.state.set(CMD_KEY, { action = "delete", id = A, seq = 1, src = "panel" })
   h:drain()
+  svc:ipc("restore", A)
+  h:drain()
+  T.eq(h:storedIds(), { A, B })
   h:reload("service")
   h:drain()
+  T.eq(h:storedIds(), { A, B }, "the stored delete did not run again")
   svc.nc.state.set(CMD_KEY, { action = "delete", id = B, seq = 1, src = "panel" })
   h:drain()
-  T.eq(h:storedIds(), { B }, "seq 1 was already seen by the stored command")
+  T.eq(h:storedIds(), { A }, "a new command after the reload runs")
 end)
 
 -- Queue -------------------------------------------------------------------

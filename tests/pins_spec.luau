@@ -290,49 +290,6 @@ T.test("parseCommand rejects unknown actions", function()
   T.eq(pins.parseCommand(nil, nil), nil)
 end)
 
-T.test("acceptSeq takes a higher seq per source and returns a new map", function()
-  local start = {}
-  local ok, map = pins.acceptSeq(start, { seq = 1 })
-  T.eq({ ok, map }, { true, { [""] = 1 } })
-  T.eq(start, {})
-  local ok2, map2 = pins.acceptSeq(map, { seq = 2, src = "panel" })
-  T.eq({ ok2, map2 }, { true, { [""] = 1, panel = 2 } })
-  T.eq(map, { [""] = 1 })
-end)
-
-T.test("acceptSeq refuses a replayed or older seq and keeps the map", function()
-  local last = { panel = 5 }
-  for _, seq in ipairs({ 5, 4, 1 }) do
-    local ok, map = pins.acceptSeq(last, { seq = seq, src = "panel" })
-    T.eq({ ok, map }, { false, { panel = 5 } }, tostring(seq))
-  end
-end)
-
-T.test("acceptSeq keeps the writers apart", function()
-  local last = { panel = 9 }
-  local ok, map = pins.acceptSeq(last, { seq = 1, src = "widget" })
-  T.eq({ ok, map }, { true, { panel = 9, widget = 1 } })
-  T.eq(({ pins.acceptSeq({ [""] = 3 }, { seq = 2, src = "panel" }) })[1], true)
-  T.eq(({ pins.acceptSeq({ panel = 3 }, { seq = 2 }) })[1], true)
-end)
-
-T.test("acceptSeq needs a finite integer seq of at least 1", function()
-  for _, seq in ipairs({ 0, -1, 1.5, 0 / 0, math.huge, -math.huge }) do
-    T.eq((pins.acceptSeq({}, { seq = seq })), false, tostring(seq))
-  end
-  T.eq((pins.acceptSeq({}, { seq = "2" })), false)
-  T.eq((pins.acceptSeq({}, {})), false)
-  T.eq((pins.acceptSeq({}, nil)), false)
-  T.eq((pins.acceptSeq({}, "x")), false)
-end)
-
-T.test("acceptSeq needs a src of at most 16 lowercase letters", function()
-  T.eq((pins.acceptSeq({}, { seq = 1, src = string.rep("a", 16) })), true)
-  for _, src in ipairs({ string.rep("a", 17), "Panel", "pa nel", "p1", "", 3, true }) do
-    T.eq((pins.acceptSeq({}, { seq = 1, src = src })), false, tostring(src))
-  end
-end)
-
 local function order(list)
   local out = {}
   for i, pin in ipairs(list) do

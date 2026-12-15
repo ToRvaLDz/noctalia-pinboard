@@ -279,7 +279,7 @@ end
 
 -- The payload of pinboard.note_save, validated at the service boundary.
 -- Returns { id, title, body, color, create } or (nil, "invalid" | "caps").
--- The seq and src belong to pins.acceptSeq, not to the card.
+-- The seq and src are the writer's, not the card's: the service passes the seq on.
 function M.parseSave(p)
   if type(p) ~= "table" or not validId(p.id) or type(p.create) ~= "boolean" then
     return nil, "invalid"

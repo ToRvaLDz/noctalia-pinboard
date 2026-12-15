@@ -18,11 +18,12 @@
 --   noctalia msg plugin torvaldz/pinboard:service all dump
 --   pinboard.cmd = { action = "pin" | "delete" | "copy" | "restore" | "move" | "dump",
 --                    id = "<id>", arg = "before:<id>" | "after:<id>" (move only),
---                    seq = n, src = "panel" }
---     (from the UI entries). Every writer has its own seq counter, named by
---     src (lowercase letters, at most 16; none means ""): only a seq above the
---     last one seen for that src runs, and a command already in the store when
---     the service starts is not replayed.
+--                    seq = n, src = "panel" | "widget" }
+--     (from the UI entries). The channel is best effort, at most once per set:
+--     the host delivers one set to each watcher once, so every command runs
+--     and none is deduplicated. A command already in the store when the
+--     service starts is not replayed. seq only matches the answer of a verb
+--     that expects one (note-new, note-open); src names the writer.
 --   A delete raises a notification with an Undo button that sends restore.
 --
 -- NoteCards (the same queue, one more store):
@@ -39,7 +40,8 @@
 --     | { id, src, req, missing = true }, where src and req echo the request.
 --     Over IPC only the verbs without an answer work (IPC carries no seq).
 --   pinboard.note_save { id, title, body, color, create, seq, src } the panel's
---     autosave, gated by its own per-writer seq. A save set before a command
+--     autosave, best effort like the command key: every save runs, and a save
+--     that repeats the stored card writes nothing. A save set before a command
 --     is handled before it: state.set notifies synchronously into the service's
 --     one mailbox, and every event pushes onto the FIFO queue in that order
 --     (noctalia-v5 v5.7.0, luau_host.cpp:3260-3262, plugin_state_store.cpp:12-30,
@@ -580,20 +582,14 @@ local function dispatch(action, id, arg, src, seq)
   end
 end
 
--- Last accepted seq per writer; a command already stored is never replayed.
-local _, lastBySrc = pins.acceptSeq({}, noctalia.state.get(CMD_KEY))
-
+-- Every command the watcher receives runs, whatever its seq: the host delivers
+-- one set once, and watch sends no initial event, so a command already stored
+-- when the service starts is not replayed.
 noctalia.state.watch(CMD_KEY, function(cmd)
-  local accepted, seen = pins.acceptSeq(lastBySrc, cmd)
-  lastBySrc = seen
-  if accepted then
+  if type(cmd) == "table" then
     dispatch(cmd.action, cmd.id, cmd.arg, cmd.src, cmd.seq)
   end
 end)
-
--- The autosave channel has its own per-writer seq gate; a save already stored
--- when the service starts is not replayed.
-local _, lastSaveBySrc = pins.acceptSeq({}, noctalia.state.get(NOTE_SAVE_KEY))
 
 local function onNoteSave(payload)
   local save, reason = notes.parseSave(payload)
@@ -609,13 +605,9 @@ local function onNoteSave(payload)
   end
 end
 
-noctalia.state.watch(NOTE_SAVE_KEY, function(payload)
-  local fresh, seen = pins.acceptSeq(lastSaveBySrc, payload)
-  lastSaveBySrc = seen
-  if fresh then
-    onNoteSave(payload)
-  end
-end)
+-- Every save runs too: the panel never resends a seq, and a repeat of the same
+-- content writes nothing (notes_store applySave).
+noctalia.state.watch(NOTE_SAVE_KEY, onNoteSave)
 
 noctalia.setUpdateInterval(WATCHDOG_TICK_MS)
 publish()

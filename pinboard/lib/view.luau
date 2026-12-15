@@ -108,8 +108,10 @@ function M.capChildren(ui, children, prefix)
 end
 
 -- The seq for this writer's next command. The stored command outlives a
--- plugin reload, so continuing from it keeps the first click after a reload
--- above the service's last seen seq; another writer's seq says nothing.
+-- plugin reload, so continuing from it keeps a new seq above the ones already
+-- sent, which matters to the answer of note-new and note-open (the service
+-- runs every command, so a repeated seq never drops one); another writer's
+-- seq says nothing.
 function M.nextSeq(stored, src, localSeq)
   local last = localSeq
   if type(stored) == "table" and (stored.src or "") == src then
