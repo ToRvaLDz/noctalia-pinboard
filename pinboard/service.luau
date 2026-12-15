@@ -308,6 +308,8 @@ local function deleteJob(id)
     if outcome == "deleted" and ctx.alive() then
       publish()
       notifyDeleted(id)
+    elseif outcome == "removed" and ctx.alive() then
+      publish()
     elseif outcome == "missing" then
       noctalia.log("delete: unknown id " .. id)
     end

@@ -858,12 +858,25 @@ T.test("a failed pins.json save rolls the image back", function()
   T.eq(nc.notes[#nc.notes].key, "notify.delete_failed")
 end)
 
-T.test("a text whose file is gone cannot be deleted, and its record stays", function()
+T.test("a pin whose file is in neither place is deleted at once, with nothing to undo", function()
+  local nc, st = setup({ text(A, "a"), text(B, "b"), image(C, "png") })
+  put(nc, "images/" .. C .. ".png", "img")
+  runLoad(st, nc)
+  nc.fs[D .. "/texts/" .. A .. ".txt"], nc.fs[D .. "/images/" .. C .. ".png"] = nil, nil
+  T.eq({ st:deletePin(A), st:deletePin(C) }, { "removed", "removed" })
+  T.eq({ ids(st.list), ids(st.order), ids(stored(nc)) }, { { B }, { B }, { B } })
+  T.eq({ trashNames(nc), st.trashIds, st.trashed, nc.notes }, { {}, {}, {}, {} })
+end)
+
+T.test("deleting a pin without a file keeps it when the save fails, or while pins.json.v1 may hold its text", function()
   local nc, st = setup({ text(A, "a") })
   runLoad(st, nc)
   nc.fs[D .. "/texts/" .. A .. ".txt"] = nil
-  T.eq(st:deletePin(A), "failed")
-  T.eq({ ids(st.list), ids(stored(nc)), trashNames(nc), st.trashIds }, { { A }, { A }, {}, {} })
+  nc.failOn("write", "pins.json.tmp")
+  T.eq({ st:deletePin(A), ids(st.list), nc.notes[1].key }, { "failed", { A }, "notify.delete_failed" })
+  nc.clearFailures()
+  put(nc, "pins.json.v1", "{}")
+  T.eq({ st:deletePin(A), ids(st.list), ids(stored(nc)) }, { "failed", { A }, { A } })
 end)
 
 T.test("a failed staging leaves everything as it was", function()

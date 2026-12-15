@@ -270,8 +270,9 @@ end
 -- Delete and Undo ------------------------------------------------------------
 
 -- Delete with pins.json as the commit point: move the file to trash/, save the
--- list without the pin, then swap memory. Returns "deleted", "missing" or
--- "failed"; a failed attempt rolls back.
+-- list without the pin, then swap memory. Returns "deleted", "removed" (the file
+-- was gone, so there is nothing to undo), "missing" or "failed"; a failed attempt
+-- rolls back.
 function M:deletePin(id)
   local pins = self.deps.pins
   local index = pins.indexOf(self.list, id)
@@ -280,6 +281,9 @@ function M:deletePin(id)
   end
   local pin = self.list[index]
   local file = pins.payload(pin)
+  if self:isGone(file) then
+    return self:removeRecord(id)
+  end
   local wasReserved = self.trashIds[id] == true
   self.trashIds[id] = true
   local staged = self:move(file.rel, file.staged, "delete")
@@ -292,6 +296,31 @@ function M:deletePin(id)
   end
   self:rollback(pin, file, staged, wasReserved)
   return "failed"
+end
+
+-- The file is in neither place. While pins.json.v1 is there, or still has to be
+-- written, it may hold the text, so the answer is no.
+function M:isGone(file)
+  local nc = self.deps.nc
+  for _, rel in ipairs({ file.rel, file.staged, M.LEGACY_COPY }) do
+    if nc.fileExists(self:path(rel)) then
+      return false
+    end
+  end
+  return #self.pendingBackups == 0
+end
+
+function M:removeRecord(id)
+  local pins = self.deps.pins
+  local rest = pins.remove(self.list, id)
+  if not self:save(rest) then
+    self:fail("notify.delete_failed")
+    return "failed"
+  end
+  self.deps.log("pin " .. id .. " deleted: its file was gone already")
+  self.list = rest
+  self.order = pins.mergeOrder(self.order, rest, self.trashed)
+  return "removed"
 end
 
 -- wasReserved: the id was already staged by an earlier failed delete, whose
