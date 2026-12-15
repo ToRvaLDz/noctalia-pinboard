@@ -368,15 +368,28 @@ local function indexOfEntry(full, id)
   return nil
 end
 
--- Returns (full, ok); a new card goes to the top. An id already listed is
+-- Returns (full, ok). A new card goes to `index` (default 1, the top): its
+-- place among the published cards, clamped; it lands directly before the card
+-- now at that place, or at the end when there is none. An id already listed is
 -- refused (ok false), whatever its kind.
-function M.create(full, id)
+function M.create(full, id, index)
   if indexOfEntry(full, id) ~= nil then
     return copyFull(full), false
   end
-  local out = { { id = id, kind = "card" } }
+  local at = math.max(1, index or 1)
+  local out, seen, placed = {}, 0, false
   for _, entry in ipairs(full) do
+    if entry.kind == "card" then
+      seen += 1
+      if seen == at and not placed then
+        table.insert(out, { id = id, kind = "card" })
+        placed = true
+      end
+    end
     table.insert(out, entry)
+  end
+  if not placed then
+    table.insert(out, { id = id, kind = "card" })
   end
   return out, true
 end
