@@ -62,3 +62,9 @@ entry = "widget.luau"
   label_key = "settings.show_count.label"
   description_key = "settings.show_count.description"
   default = false
+
+# The control-center tile: opens the panel on the Fissati tab. It has no on/off
+# state, so it stays inactive. Shortcuts take no entry-level settings.
+[[shortcut]]
+id = "tile"
+entry = "tile.luau"

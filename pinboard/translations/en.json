@@ -80,6 +80,9 @@
     "tooltip_right_click": "Right click",
     "tooltip_right_click_action": "Pin the clipboard"
   },
+  "shortcut": {
+    "label": "Pinboard"
+  },
   "settings": {
     "show_count": {
       "label": "Show the number of Fissati",
