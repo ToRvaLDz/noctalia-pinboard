@@ -651,6 +651,34 @@ T.test("panel: close only requests a close, onClose follows", function()
   T.falsy(p.isOpen)
 end)
 
+T.test("ui: a prop outside the host's list for its type is reported, a known or compositing one is not", function()
+  local FakeUi = require("./fake_ui")
+  local read = FakeUi.read({
+    type = "column",
+    props = { key = "root", gap = 4, rotation = 1, fontSize = 12 },
+    children = {
+      { type = "label", props = { text = "x", fontWeight = "bold", fontweight = "bold" }, children = {} },
+      { type = "input", props = { value = "", fontWeight = "bold", frameVisible = false }, children = {} },
+      { type = "mystery", props = { anything = 1 }, children = {} },
+    },
+  })
+  T.eq(FakeUi.unknownProps(read), { "column.fontSize (root)", "label.fontweight (nil)", "input.fontWeight (nil)" })
+end)
+
+T.test("panel: a dismissed panel closes and onClose follows; a closed one is left alone", function()
+  local h = mk({ p = { src = PANEL, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  h:drain()
+  p:dismiss()
+  T.falsy(p.isOpen)
+  h:drain()
+  T.eq(p.env.closed, 1)
+  p:dismiss()
+  h:drain()
+  T.eq(p.env.closed, 1)
+end)
+
 local function menuRequest(count)
   local items = {}
   for i = 1, count do

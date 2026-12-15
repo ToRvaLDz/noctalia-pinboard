@@ -202,6 +202,14 @@ function Runtime:_applyClose()
   end
 end
 
+-- The user dismisses the panel (a click outside, Escape): it closes and
+-- onClose is enqueued, the same path a panel.close() request takes
+-- (plugin_panel.cpp:283-286). A closed panel is left alone.
+function Runtime:dismiss()
+  self.closeRequested = true
+  self:_applyClose()
+end
+
 -- One event. A result or event of an older VM carries the old hostId and
 -- reaches no callback (script_runtime.cpp:774-791). An error is re-raised to
 -- the spec, which is stricter than the host (it logs and carries on).

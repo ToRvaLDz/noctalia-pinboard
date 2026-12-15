@@ -101,6 +101,74 @@ function M.read(tree)
   return out
 end
 
+-- v5.7.0:src/scripting/ui/ui_tree_reconciler.cpp:553-637 (knownProps), copied
+-- verbatim: a prop outside a type's list is only logged by the host
+-- ("ui tree: '<type>' has no prop '<name>', ignored", 1509-1515) and never
+-- applied, so a typo renders as a missing style. The compositing props of
+-- 544-546 are accepted by every type. `key` is read before this check
+-- (plugin_bindings.cpp:577-593).
+local function set(list)
+  local out = {}
+  for _, name in ipairs(list) do
+    out[name] = true
+  end
+  return out
+end
+M.COMPOSITING = set({ "translateX", "translateY", "scale", "scaleX", "scaleY", "rotation" })
+M.KNOWN_PROPS = {
+  column = set({ "width", "height", "flexGrow", "opacity", "visible", "gap", "padding", "paddingH", "paddingV", "align", "justify", "fill", "radius", "border", "borderWidth", "minWidth", "minHeight", "onClick", "onHover", "tooltip", "clip" }),
+  row = set({ "width", "height", "flexGrow", "opacity", "visible", "gap", "padding", "paddingH", "paddingV", "align", "justify", "fill", "radius", "border", "borderWidth", "minWidth", "minHeight", "onClick", "onHover", "tooltip", "clip" }),
+  box = set({ "width", "height", "flexGrow", "opacity", "visible", "fill", "radius", "border", "borderWidth", "softness", "onClick", "onHover", "tooltip" }),
+  label = set({ "width", "height", "flexGrow", "opacity", "visible", "text", "fontSize", "color", "fontWeight", "maxWidth", "maxLines", "textAlign", "fontFamily", "baseline", "shadow" }),
+  fill_label = set({ "width", "height", "flexGrow", "opacity", "visible", "text", "fontSize", "color", "fontWeight", "maxWidth", "textAlign", "fontFamily", "baseline", "shadow", "fillColor", "fillRanges", "fillProgress" }),
+  glyph = set({ "width", "height", "flexGrow", "opacity", "visible", "name", "size", "color" }),
+  image = set({ "width", "height", "flexGrow", "opacity", "visible", "path", "radius", "fit", "border", "borderWidth", "onClick", "onHover", "tooltip" }),
+  pixel_stream = set({ "width", "height", "flexGrow", "opacity", "visible", "path", "radius", "fit", "onPointerMove", "onPointerDown", "onPointerUp", "onPointerCancel", "onRightClick", "onMiddleClick", "onScroll", "onTextInput", "onKeyEvent" }),
+  color_picker = set({ "width", "flexGrow", "opacity", "visible", "value", "alpha", "inputs", "swatches", "enabled", "onChange", "onChangeEnd" }),
+  separator = set({ "width", "height", "flexGrow", "opacity", "visible", "thickness", "color", "spacing", "orientation" }),
+  progress = set({ "width", "height", "flexGrow", "opacity", "visible", "progress", "fill", "track", "radius", "marker", "markerColor" }),
+  ring = set({ "width", "height", "flexGrow", "opacity", "visible", "progress", "fill", "track", "thickness" }),
+  button = set({ "width", "height", "flexGrow", "opacity", "visible", "text", "glyph", "fontSize", "glyphSize", "variant", "contentAlign", "enabled", "selected", "onClick", "onRightClick", "tooltip", "controlSize", "onHover" }),
+  graph = set({ "width", "height", "flexGrow", "opacity", "visible", "values", "values2", "color", "color2", "lineWidth", "fillOpacity", "onPointerMove", "onPointerLeave" }),
+  input = set({ "width", "height", "flexGrow", "opacity", "visible", "value", "placeholder", "fontSize", "enabled", "password", "multiline", "focus", "onChange", "onSubmit", "controlSize", "submitOnEnter", "frameVisible" }),
+  markdown = set({ "width", "height", "flexGrow", "opacity", "visible", "text" }),
+  select = set({ "width", "height", "flexGrow", "opacity", "visible", "options", "selectedIndex", "enabled", "placeholder", "onChange", "controlSize" }),
+  segmented = set({ "width", "height", "flexGrow", "opacity", "visible", "options", "selectedIndex", "enabled", "onChange" }),
+  slider = set({ "width", "height", "flexGrow", "opacity", "visible", "min", "max", "step", "value", "enabled", "onChange", "onDragEnd", "controlSize" }),
+  toggle = set({ "width", "height", "flexGrow", "opacity", "visible", "checked", "enabled", "onChange" }),
+  scroll = set({ "width", "height", "flexGrow", "opacity", "visible", "fill", "radius", "border", "borderWidth", "gap", "padding", "paddingH", "paddingV", "align", "justify", "stickToBottom", "onScroll", "scrollToBottomRev", "revealKey" }),
+  drag_source = set({ "width", "height", "flexGrow", "opacity", "visible", "gap", "padding", "paddingH", "paddingV", "align", "justify", "fill", "radius", "border", "borderWidth", "minWidth", "minHeight", "dragType", "payload", "enabled", "tooltip", "previewAncestor", "liftFromLayout", "grabCursor", "onClick", "clip" }),
+  drop_zone = set({ "width", "height", "flexGrow", "opacity", "visible", "gap", "padding", "paddingH", "paddingV", "align", "justify", "fill", "radius", "border", "borderWidth", "minWidth", "minHeight", "accepts", "value", "onDrop", "direction", "enabled", "expandOnDrag", "hitSlop", "clip" }),
+}
+
+-- The props of a read tree (FakeUi.read) that the host would ignore, as
+-- "<type>.<prop>" with the node's key, in tree order.
+function M.unknownProps(read)
+  local found = {}
+  local function walk(node)
+    local known = M.KNOWN_PROPS[node.type]
+    if known ~= nil then
+      local names = {}
+      for name in pairs(node.props) do
+        if name ~= "key" and not known[name] and not M.COMPOSITING[name] then
+          table.insert(names, name)
+        end
+      end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        table.insert(found, node.type .. "." .. name .. " (" .. tostring(node.props.key) .. ")")
+      end
+    end
+    for _, child in ipairs(node.children) do
+      walk(child)
+    end
+  end
+  if read ~= nil and read.root ~= nil then
+    walk(read.root)
+  end
+  return found
+end
+
 -- The driver. `rt` is the panel runtime of the fake host: it provides
 -- rt.ui (the last read tree), rt.env (the VM's globals) and rt:post(fn, opts).
 -- An action is only enqueued; the callback runs on the next drain, with the
