@@ -83,6 +83,7 @@ local notes = require("./lib/notes.luau")
 local NotesStore = require("./lib/notes_store.luau")
 local export = require("./lib/export.luau")
 local selection = require("./lib/selection.luau")
+local NoteJobs = require("./lib/note_jobs.luau")
 
 local SNAPSHOT_KEY = "pinboard.snapshot"
 local CMD_KEY = "pinboard.cmd"
@@ -94,8 +95,6 @@ local SEARCH_KEY = "pinboard.search"
 local SEARCH_RESULT_KEY = "pinboard.search_result"
 -- The src of the bar widget's pin command; only its pins get a success notification.
 local WIDGET_SRC = "widget"
--- The manifest default; used when the setting reads as empty.
-local DEFAULT_EXPORT_DIR = "~/Documents/Pinboard"
 local MAX_JOB_MS = 60000
 local WATCHDOG_TICK_MS = 1000
 
@@ -491,209 +490,23 @@ local function notifyNoteDeleted(id)
   })
 end
 
--- The answer to note-new / note-open: src and req echo the request's writer and seq.
-local function answerNote(req, id, fields)
-  local answer = { id = id, src = req.src, req = req.seq }
-  for key, value in pairs(fields) do
-    answer[key] = value
-  end
-  noctalia.state.set(NOTE_BODY_KEY, answer)
-end
-
-local function noteNewJob(id, req)
-  return function(ctx)
-    local ok, why = notesStore:reserve(id)
-    answerNote(req, id, ok and { body = "", seq = 0 } or { refused = why })
-    ctx.done()
-  end
-end
-
-local function noteOpenJob(id, req)
-  return function(ctx)
-    local card = notesStore:get(id)
-    if card == nil then
-      answerNote(req, id, { missing = true })
-    else
-      answerNote(req, id, { body = card.body, seq = notesStore.seqs[id] or 0 })
-    end
-    ctx.done()
-  end
-end
-
-local SAVE_REJECTED = { deleted = true, unknown = true, exists = true }
-
--- One save of the autosave. A failed write was already notified by the store.
-local function noteSaveJob(save, seq)
-  return function(ctx)
-    local outcome = notesStore:applySave(save, seq)
-    if outcome == "created" or outcome == "updated" then
-      if ctx.alive() then
-        publishNotes()
-      end
-    elseif outcome == "limit" then
-      notify("notify.notes_limit", { limit = notes.MAX_CARDS }, true)
-    elseif outcome == "blocked" then
-      notify("notify.notes_unreadable", nil, true)
-    elseif SAVE_REJECTED[outcome] then
-      noctalia.log("note save for " .. save.id .. " rejected: " .. outcome)
-    end
-    ctx.done()
-  end
-end
-
-local function noteDeleteJob(id)
-  return function(ctx)
-    local outcome = notesStore:delete(id)
-    if outcome == "deleted" and ctx.alive() then
-      publishNotes()
-      notifyNoteDeleted(id)
-    elseif outcome == "missing" then
-      noctalia.log("note-delete: unknown id " .. id)
-    elseif outcome == "blocked" then
-      notify("notify.notes_unreadable", nil, true)
-    end
-    ctx.done()
-  end
-end
-
-local function noteRestoreJob(id)
-  return function(ctx)
-    local outcome = notesStore:restore(id)
-    if outcome == "restored" and ctx.alive() then
-      publishNotes()
-    elseif outcome == "missing" then
-      notify("notify.note_restore_failed", nil, true)
-    elseif outcome == "blocked" then
-      notify("notify.notes_unreadable", nil, true)
-    end
-    ctx.done()
-  end
-end
-
-local function noteMoveJob(cmd)
-  return function(ctx)
-    local outcome = notesStore:move(cmd.id, cmd.anchor, cmd.place)
-    if outcome == "moved" and ctx.alive() then
-      publishNotes()
-    elseif outcome == "blocked" then
-      notify("notify.notes_unreadable", nil, true)
-    end
-    ctx.done()
-  end
-end
-
--- The job builds its own table: `deps` belongs to the Fissati (its publish and
--- store are the pins'), and a card must raise pinboard.notes instead.
-local function noteFromSelectionJob()
-  return function(ctx)
-    selection.run(ctx, {
-      nc = noctalia,
-      notesStore = notesStore,
-      notes = notes,
-      pins = pins,
-      rand = random32,
-      notify = notify,
-      publishNotes = publishNotes,
-    })
-  end
-end
-
--- An export writes EXPORT_SLICE_CARDS cards per callback: 300 files cost 12 to
--- 14 ms in native file calls alone. A command queued meanwhile waits in `queue`
--- until the job is done.
-local EXPORT_SLICE_CARDS = 50
-
--- Ends the export of `batch`: one notification with the total, and the failure.
-local function reportExport(batch, configured)
-  if #batch.names > 0 then
-    noctalia.notify(noctalia.tr("notify.title"), noctalia.trp("notify.notes_exported", #batch.names, { dir = configured }))
-  end
-  if batch.failed > 0 then
-    notify("notify.notes_export_failed", { dir = configured }, true)
-  end
-end
-
--- Writes `cards` to the export folder and reports it, EXPORT_SLICE_CARDS per
--- callback, then ends the job. The cards are copied now: the ones exported are
--- those present at the start. A relative folder is refused: the host's working
--- directory is not the user's.
-local function exportCards(ctx, cards)
-  local configured = noctalia.getConfig("export_dir")
-  if type(configured) ~= "string" or configured == "" then
-    configured = DEFAULT_EXPORT_DIR
-  end
-  local dir = noctalia.expandPath(configured)
-  local items = {}
-  for i, card in ipairs(cards) do
-    items[i] = { title = card.title, body = card.body, fallback = "Untitled" }
-  end
-  local batch, err = nil, "the export folder is not an absolute path"
-  if dir:sub(1, 1) == "/" then
-    batch, err = export.begin(noctalia, dir, items)
-  end
-  if batch == nil then
-    noctalia.log("export failed: " .. tostring(err))
-    notify("notify.notes_export_failed", { dir = configured }, true)
-    return ctx.done()
-  end
-  local slice
-  slice = ctx.guard(function()
-    if batch:step(EXPORT_SLICE_CARDS) then
-      reportExport(batch, configured)
-      return ctx.done()
-    end
-    later(slice)
-  end)
-  slice()
-end
-
-local function noteExportJob(id)
-  return function(ctx)
-    local card = notesStore:get(id)
-    if card == nil then
-      noctalia.log("note-export: unknown id " .. id)
-      return ctx.done()
-    end
-    exportCards(ctx, { card })
-  end
-end
-
-local function noteExportAllJob()
-  return function(ctx)
-    local cards = notesStore:ordered()
-    if #cards == 0 then
-      noctalia.log("note-export-all: no NoteCards")
-      return ctx.done()
-    end
-    exportCards(ctx, cards)
-  end
-end
-
--- note-new and note-open are answered to a writer: they need its src and seq,
--- which IPC does not carry.
-local function noteJob(cmd, src, seq)
-  local action = cmd.action
-  local req = { src = src or "", seq = seq }
-  if (action == "note-new" or action == "note-open") and seq == nil then
-    noctalia.log("rejected command " .. action .. ": it needs the writer's seq")
-    return nil
-  elseif action == "note-new" then
-    return noteNewJob(cmd.id, req)
-  elseif action == "note-open" then
-    return noteOpenJob(cmd.id, req)
-  elseif action == "note-delete" then
-    return noteDeleteJob(cmd.id)
-  elseif action == "note-restore" then
-    return noteRestoreJob(cmd.id)
-  elseif action == "note-move" then
-    return noteMoveJob(cmd)
-  elseif action == "note-export" then
-    return noteExportJob(cmd.id)
-  elseif action == "note-from-selection" then
-    return noteFromSelectionJob()
-  end
-  return noteExportAllJob()
-end
+-- The note verbs of the queue (lib/note_jobs.luau).
+local noteJobs = NoteJobs.new({
+  nc = noctalia,
+  store = function()
+    return notesStore
+  end,
+  notes = notes,
+  pins = pins,
+  export = export,
+  selection = selection,
+  rand = random32,
+  notify = notify,
+  notifyDeleted = notifyNoteDeleted,
+  publish = publishNotes,
+  later = later,
+  bodyKey = NOTE_BODY_KEY,
+})
 
 -- Shared by onIpc and the pinboard.cmd watcher: one strict parser. src and seq
 -- are the writer's (nil from IPC and from a notification action).
@@ -706,7 +519,7 @@ local function dispatch(action, id, arg, src, seq)
   elseif store == nil or notesStore == nil then
     noctalia.log("command ignored: no store")
   elseif cmd.action:sub(1, 5) == "note-" then
-    local job = noteJob(cmd, src, seq)
+    local job = noteJobs:job(cmd, src, seq)
     if job ~= nil then
       queue:push(job)
     end
@@ -744,7 +557,7 @@ local function onNoteSave(payload)
       notify("notify.note_too_large", nil, true)
     end
   else
-    queue:push(noteSaveJob(save, payload.seq))
+    queue:push(noteJobs:saveJob(save, payload.seq))
   end
 end
 
