@@ -12,6 +12,9 @@
 --     fill) is a row with a glyph, not a button;
 --   * a row's padding is the same on both sides, so the text body pads 6 and
 --     the row 6, which gives the mockup's 12 on the left and 6 before the pin.
+-- A handler holds only the id of its entry, never the row model: the host keeps
+-- the handlers of the last render after the panel closes, and the model has the
+-- preview, which can be a password.
 -- Every key starts with "h" so the Fissati specs that count "row:" or "gap:"
 -- keys never see these.
 local M = {}
@@ -32,6 +35,7 @@ end
 -- still copies; an image row has no handlers and nothing to click.
 local function timeLine(kit, row, handlers)
   local ui = kit.ui
+  local id = row.id
   local children = {}
   if row.locked then
     children[1] = ui.row({
@@ -39,7 +43,7 @@ local function timeLine(kit, row, handlers)
       tooltip = kit.tr("panel.history_locked"),
       align = "center",
       onClick = handlers ~= nil and function()
-        handlers.copy(row.id)
+        handlers.copy(id)
       end or nil,
     }, { ui.glyph({ name = "lock", size = 12, color = "on_surface_variant" }) })
   end
@@ -51,6 +55,7 @@ end
 -- Pinned (checked): a primary check on no fill, in the same 32 px box.
 local function pinAction(kit, row, checked, handlers)
   local ui = kit.ui
+  local id = row.id
   if checked then
     return ui.row({
       key = "hpin:" .. row.id,
@@ -70,13 +75,14 @@ local function pinAction(kit, row, checked, handlers)
     height = ACTION_SIZE,
     tooltip = kit.tr("panel.history_pin"),
     onClick = function()
-      handlers.pin(row.id)
+      handlers.pin(id)
     end,
   })
 end
 
 local function textRow(kit, row, checked, handlers)
   local ui = kit.ui
+  local id = row.id
   return ui.row({
     key = "hrow:" .. row.id,
     fill = "surface_container",
@@ -91,7 +97,7 @@ local function textRow(kit, row, checked, handlers)
       paddingH = 6,
       gap = 2,
       onClick = function()
-        handlers.copy(row.id)
+        handlers.copy(id)
       end,
     }, {
       ui.label({ text = row.text, fontSize = 13, maxLines = 2 }),
