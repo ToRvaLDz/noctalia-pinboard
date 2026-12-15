@@ -14,7 +14,7 @@ author = "ToRvaLDz"
 license = "MIT"
 icon = "pin"
 description = "Pin clipboard text and images to a persistent board."
-tags = ["panel", "service", "clipboard", "notes"]
+tags = ["panel", "service", "bar", "shortcut", "clipboard", "notes"]
 dependencies = ["wl-paste", "wl-copy"]
 
 # Plugin-level: read by the service at every image capture
