@@ -115,20 +115,20 @@ end)
 
 -- The limit (B13) ---------------------------------------------------------
 
-T.test("B13: New is enabled at 299 cards and disabled with the reason at 300", function()
-  local _, _, at299 = boot(many(299))
-  T.truthy(type(at299:find("note-new").props.onClick) == "function")
-  T.eq(at299:find("notes-count").props.text, "panel.note_count")
-  local _, _, at300 = boot(many(300))
-  T.eq(at300:find("note-new").props.onClick, nil)
-  T.eq(at300:find("notes-count").props.text, "panel.note_count_limited")
+T.test("B13: New is enabled at 149 cards and disabled with the reason at 150", function()
+  local _, _, at149 = boot(many(149))
+  T.truthy(type(at149:find("note-new").props.onClick) == "function")
+  T.eq(at149:find("notes-count").props.text, "panel.note_count")
+  local _, _, at150 = boot(many(150))
+  T.eq(at150:find("note-new").props.onClick, nil)
+  T.eq(at150:find("notes-count").props.text, "panel.note_count_limited")
   local _, _, over = boot(many(305))
   T.eq(over:find("note-new").props.onClick, nil)
   T.eq(#over:keys("card:"), 305)
 end)
 
 T.test("B13: a New refused in a race opens no edit view and says why", function()
-  local h, _, pnl, probe = boot(many(299))
+  local h, _, pnl, probe = boot(many(149))
   -- another writer fills the last place; the panel has not seen it yet
   probe.nc.state.set(SAVE_KEY, {
     id = gen(900),
@@ -370,7 +370,7 @@ T.test("menu: opening a card that turns out to be gone leaves no menu open", fun
 end)
 
 T.test("menu: a New that is refused leaves no menu open", function()
-  local h, _, pnl = boot(many(299))
+  local h, _, pnl = boot(many(149))
   local first = gen(1)
   pnl:click("menu:" .. first)
   h:drain()
@@ -470,7 +470,7 @@ T.test("props: every node of every Note screen uses props the host knows", funct
     host.nc.failOn("list", "/notes")
   end)
   T.eq(FakeUi.unknownProps(blocked.ui), {}, "blocked")
-  local _, _, long = boot(many(300))
+  local _, _, long = boot(many(150))
   T.eq(FakeUi.unknownProps(long.ui), {}, "the limit")
   local hh, _, menu = boot({ card(A), card(B) })
   menu:click("menu:" .. A)

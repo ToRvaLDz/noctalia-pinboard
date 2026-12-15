@@ -396,7 +396,7 @@ local function noteMoveJob(cmd)
 end
 
 -- The host gives one callback 25 ms of thread CPU (luau_host.cpp:4009-4015,
--- script_runtime.cpp:54), and 300 cards cost 12 to 14 ms in native file calls
+-- script_runtime.cpp:54), and 300 files cost 12 to 14 ms in native file calls
 -- alone. An export therefore writes EXPORT_SLICE_CARDS cards per callback and
 -- continues in a fresh one. The service sets a private state key and watches
 -- it itself: state.set notifies every watcher of the plugin, the setter's own

@@ -14,8 +14,11 @@ M.ORDER_FILE = "notes-order.json"
 -- 64 KiB. Raise this only with a host that no longer does it.
 M.MAX_BODY_BYTES = 4096
 M.MAX_TITLE_BYTES = 256
--- Measured against the host's 25 ms call budget (see the PLAN, decision 1).
-M.MAX_CARDS = 300
+-- The panel builds the whole grid in one callback, and the host stops a callback
+-- at 25 ms of CPU. Grid build plus the host's read of it, measured: 6 ms at 300
+-- cards on an optimised host, but 28 ms on a debug build, where the tab did not
+-- open. 150 cards take 3 ms and 13 ms.
+M.MAX_CARDS = 150
 M.PREVIEW_BYTES = 300
 
 -- Preset keys are what a card stores; the hex values live here only. Fills use

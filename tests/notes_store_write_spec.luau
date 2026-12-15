@@ -16,9 +16,9 @@ T.test("reserve hands out an id below the limit and refuses a held one", functio
   T.eq(nc.fs[D .. "/notes/" .. E .. ".json"], nil)
 end)
 
-T.test("reserve is refused at 300 cards and writes nothing", function()
+T.test("reserve is refused at 150 cards and writes nothing", function()
   local nc, st = setup()
-  for n = 1, 300 do
+  for n = 1, 150 do
     putCard(nc, card(gen(n)))
   end
   runLoad(st, nc)
@@ -27,9 +27,9 @@ T.test("reserve is refused at 300 cards and writes nothing", function()
   T.eq(#names(nc, "notes"), files)
 end)
 
-T.test("reserve is allowed at 299", function()
+T.test("reserve is allowed at 149", function()
   local nc, st = setup()
-  for n = 1, 299 do
+  for n = 1, 149 do
     putCard(nc, card(gen(n)))
   end
   runLoad(st, nc)
@@ -59,9 +59,9 @@ T.test("create of a held id is refused and writes nothing", function()
   T.eq(nc.fs[D .. "/notes/" .. A .. ".json"], before)
 end)
 
-T.test("create at 300 cards returns limit and writes nothing", function()
+T.test("create at 150 cards returns limit and writes nothing", function()
   local nc, st = setup()
-  for n = 1, 300 do
+  for n = 1, 150 do
     putCard(nc, card(gen(n)))
   end
   runLoad(st, nc)
@@ -69,22 +69,22 @@ T.test("create at 300 cards returns limit and writes nothing", function()
   local order = nc.fs[D .. "/notes-order.json"]
   T.eq(st:create(card(E), 1), "limit")
   T.eq({ #names(nc, "notes"), nc.fs[D .. "/notes-order.json"] }, { files, order })
-  T.eq(st:count(), 300)
+  T.eq(st:count(), 150)
 end)
 
-T.test("an id reserved at 299 is created after the 300th card arrived another way", function()
+T.test("an id reserved at 149 is created after the 150th card arrived another way", function()
   local nc, st = setup()
-  for n = 1, 299 do
+  for n = 1, 149 do
     putCard(nc, card(gen(n)))
   end
   runLoad(st, nc)
   T.eq({ st:reserve(E) }, { true })
   -- another path fills the last place (#7 later)
-  T.eq(st:create(card(gen(300)), 1), "created")
-  T.eq(st:count(), 300)
-  T.eq(st:create(card(gen(301)), 1), "limit")
+  T.eq(st:create(card(gen(150)), 1), "created")
+  T.eq(st:count(), 150)
+  T.eq(st:create(card(gen(151)), 1), "limit")
   T.eq(st:create(card(E), 1), "created")
-  T.eq(st:count(), 301)
+  T.eq(st:count(), 151)
 end)
 
 T.test("a failed card write on create leaves memory and disk as they were", function()
@@ -213,23 +213,23 @@ end)
 
 T.test("applySave at the limit refuses an unreserved create and accepts a reserved one", function()
   local nc, st = setup()
-  for n = 1, 300 do
+  for n = 1, 150 do
     putCard(nc, card(gen(n)))
   end
   runLoad(st, nc)
   T.eq(st:applySave(payload(E), 1), "limit")
-  T.eq(st:count(), 300)
+  T.eq(st:count(), 150)
   T.eq(st:applySave(payload(gen(7), { title = "edit" }), 2), "updated")
   local nc2, st2 = setup()
-  for n = 1, 299 do
+  for n = 1, 149 do
     putCard(nc2, card(gen(n)))
   end
   runLoad(st2, nc2)
   st2:reserve(E)
-  st2:applySave(payload(gen(300)), 1)
-  T.eq(st2:count(), 300)
+  st2:applySave(payload(gen(150)), 1)
+  T.eq(st2:count(), 150)
   T.eq(st2:applySave(payload(E), 2), "created")
-  T.eq(st2:count(), 301)
+  T.eq(st2:count(), 151)
 end)
 
 T.test("a failed create is retried by the next save of the same id", function()
@@ -407,20 +407,20 @@ T.test("undone deletes keep their place across a create and a move in between", 
   T.eq(orderOnDisk(nc), { A, E, B, C })
 end)
 
-T.test("delete at 300, create another, then Undo brings the card back at 301", function()
+T.test("delete at 150, create another, then Undo brings the card back at 151", function()
   local nc, st = setup()
-  for n = 1, 300 do
+  for n = 1, 150 do
     putCard(nc, card(gen(n), { updated = 1000 - n }))
   end
   runLoad(st, nc)
   T.eq(st:delete(gen(5)), "deleted")
-  T.eq(st:count(), 299)
+  T.eq(st:count(), 149)
   T.eq(st:applySave(payload(E), 1), "created")
-  T.eq(st:count(), 300)
+  T.eq(st:count(), 150)
   T.eq(st:restore(gen(5)), "restored")
-  T.eq(st:count(), 301)
+  T.eq(st:count(), 151)
   T.eq(st:summaries()[6].id, gen(5))
-  T.eq(st:applySave(payload(gen(301)), 2), "limit")
+  T.eq(st:applySave(payload(gen(151)), 2), "limit")
 end)
 
 T.test("a restore whose rename fails keeps the tombstone and can be retried", function()

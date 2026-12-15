@@ -405,28 +405,28 @@ T.test("a failed order write at load after adoption notifies and stays writable"
 end)
 
 
-T.test("305 cards on disk all load and publish, with no file removed", function()
+T.test("155 cards on disk all load and publish, with no file removed", function()
   local nc, st = setup()
   local all = {}
-  for n = 1, 305 do
+  for n = 1, 155 do
     putCard(nc, card(gen(n), { updated = n }))
     all[n] = gen(n)
   end
   local before = #names(nc, "notes")
   T.truthy(runLoad(st, nc))
-  T.eq(#st:summaries(), 305)
-  T.eq(st:count(), 305)
+  T.eq(#st:summaries(), 155)
+  T.eq(st:count(), 155)
   T.eq(#names(nc, "notes"), before)
-  T.eq(st:summaries()[1].id, gen(305))
+  T.eq(st:summaries()[1].id, gen(155))
   T.eq(st:reserve(E), false)
-  -- a new card stays refused until the count is below 300
+  -- a new card stays refused until the count is below 150
   for n = 1, 5 do
     T.eq(st:delete(gen(n)), "deleted")
   end
-  T.eq(st:count(), 300)
+  T.eq(st:count(), 150)
   T.eq(st:reserve(E), false)
   T.eq(st:delete(gen(6)), "deleted")
-  T.eq(st:count(), 299)
+  T.eq(st:count(), 149)
   T.eq(st:reserve(E), true)
 end)
 

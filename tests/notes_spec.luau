@@ -8,7 +8,7 @@ local C = "19b1bebd902-0000000c"
 local D = "19b1bebd903-0000000d"
 
 T.test("the caps and the card limit are the approved numbers", function()
-  T.eq({ notes.MAX_BODY_BYTES, notes.MAX_TITLE_BYTES, notes.MAX_CARDS, notes.PREVIEW_BYTES }, { 4096, 256, 300, 300 })
+  T.eq({ notes.MAX_BODY_BYTES, notes.MAX_TITLE_BYTES, notes.MAX_CARDS, notes.PREVIEW_BYTES }, { 4096, 256, 150, 300 })
 end)
 
 T.test("fitsCaps accepts exactly the cap and refuses one byte over, for the title", function()
@@ -36,9 +36,9 @@ end)
 
 T.test("canCreate holds below the limit only", function()
   T.truthy(notes.canCreate(0))
-  T.truthy(notes.canCreate(299))
-  T.falsy(notes.canCreate(300))
-  T.falsy(notes.canCreate(301))
+  T.truthy(notes.canCreate(149))
+  T.falsy(notes.canCreate(150))
+  T.falsy(notes.canCreate(151))
 end)
 
 T.test("colorKey keeps a preset key and falls back to yellow", function()
@@ -236,14 +236,14 @@ T.test("saveAction creates a new id below the limit and updates a held one", fun
   T.eq(decide({ held = true, create = true }), "update")
 end)
 
-T.test("saveAction at 299, 300 and 301 cards, with and without a reservation", function()
-  T.eq(decide({ count = 299 }), "create")
-  T.eq(decide({ count = 299, reserved = true }), "create")
-  T.eq(decide({ count = 300 }), "limit")
-  T.eq(decide({ count = 301 }), "limit")
+T.test("saveAction at 149, 150 and 151 cards, with and without a reservation", function()
+  T.eq(decide({ count = 149 }), "create")
+  T.eq(decide({ count = 149, reserved = true }), "create")
+  T.eq(decide({ count = 150 }), "limit")
+  T.eq(decide({ count = 151 }), "limit")
   -- a reserved id is created even if the last place was filled meanwhile
-  T.eq(decide({ count = 300, reserved = true }), "create")
-  T.eq(decide({ count = 301, reserved = true }), "create")
+  T.eq(decide({ count = 150, reserved = true }), "create")
+  T.eq(decide({ count = 151, reserved = true }), "create")
 end)
 
 T.test("saveAction never brings a deleted id back", function()
@@ -255,7 +255,7 @@ end)
 T.test("saveAction rejects an unknown id that does not ask to create", function()
   T.eq(decide({ create = false }), "unknown")
   T.eq(decide({ create = false, reserved = true }), "unknown")
-  T.eq(decide({ create = false, count = 300 }), "unknown")
+  T.eq(decide({ create = false, count = 150 }), "unknown")
 end)
 
 local function payload(over)
