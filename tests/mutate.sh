@@ -9,7 +9,7 @@
 # caught mutation. Each literal must occur exactly once in its entry, so a
 # refactor of the entry fails loudly with "did not apply" instead of passing.
 #
-# Rows: spec | entry | literal to replace | replacement (leading spaces count)
+# Rows: spec | entry (service, panel or widget) | literal to replace | replacement (leading spaces count)
 cd "$(dirname "$0")/.." || exit 1
 
 ROWS=$(cat <<'ROWS_END'
@@ -19,6 +19,10 @@ host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
 host_service_spec.luau|service|  if ready then|  if true then
 host_service_spec.luau|service|    if src == WIDGET_SRC then|    if true then
+host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
+host_widget_spec.luau|widget|  if type(count) == "number" and count >= 1 then|  if type(count) == "number" and count >= 0 then
+host_widget_spec.luau|widget|  noctalia.togglePanel(PANEL_ID)|
+host_widget_spec.luau|widget|local SRC = "widget"|local SRC = "panel"
 host_notes_spec.luau|service|      notifyNoteDeleted(id)|
 host_notes_selection_spec.luau|service|  elseif action == "note-from-selection" then|  elseif false then
 host_notes_panel_spec.luau|panel|        notesTab.leave()|
@@ -56,15 +60,16 @@ mutated() {
 
 # Runs one host spec with the given entry sources; prints its output.
 run_spec() {
-  luau "tests/$1" -a service "$2" panel "$3"
+  luau "tests/$1" -a service "$2" panel "$3" widget "$4"
 }
 
 service=$(cat pinboard/service.luau) || exit 1
 panel=$(cat pinboard/panel.luau) || exit 1
+widget=$(cat pinboard/widget.luau) || exit 1
 
 status=0
 for spec in $(echo "$ROWS" | cut -d'|' -f1 | sort -u); do
-  if ! run_spec "$spec" "$service" "$panel" >/dev/null 2>&1; then
+  if ! run_spec "$spec" "$service" "$panel" "$widget" >/dev/null 2>&1; then
     echo "baseline: $spec fails without any mutation"
     status=1
   fi
@@ -96,11 +101,16 @@ for row in $ROWS; do
     continue
   fi
   changed=$(mutated "$file")
-  if [ "$entry" = service ]; then
-    out=$(run_spec "$spec" "$changed" "$panel" 2>&1)
-  else
-    out=$(run_spec "$spec" "$service" "$changed" 2>&1)
-  fi
+  case "$entry" in
+    service) out=$(run_spec "$spec" "$changed" "$panel" "$widget" 2>&1) ;;
+    panel) out=$(run_spec "$spec" "$service" "$changed" "$widget" 2>&1) ;;
+    widget) out=$(run_spec "$spec" "$service" "$panel" "$changed" 2>&1) ;;
+    *)
+      echo "mutation $n has an unknown entry: $entry"
+      status=1
+      continue
+      ;;
+  esac
   code=$?
   if [ "$code" -ne 0 ] && printf '%s\n' "$out" | grep -q '^FAIL '; then
     echo "mutation $n caught by $spec: $from"

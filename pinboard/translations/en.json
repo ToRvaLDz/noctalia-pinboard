@@ -74,7 +74,17 @@
     "notes_blocked_title": "The NoteCards could not be read",
     "notes_blocked_hint": "Saving is disabled until it is fixed and Noctalia is restarted."
   },
+  "widget": {
+    "tooltip_click": "Click",
+    "tooltip_click_action": "Open Pinboard",
+    "tooltip_right_click": "Right click",
+    "tooltip_right_click_action": "Pin the clipboard"
+  },
   "settings": {
+    "show_count": {
+      "label": "Show the number of Fissati",
+      "description": "Shows how many Fissati are pinned next to the icon. Nothing is shown when there are none"
+    },
     "max_image_mb": {
       "label": "Maximum image size",
       "description": "Largest image that can be pinned (MiB)"

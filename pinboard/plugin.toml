@@ -49,3 +49,16 @@ height = 520
 placement = "attached"
 position = "auto"
 open_near_click = true
+
+# The bar widget: left click toggles the panel, right click pins the clipboard
+[[widget]]
+id = "widget"
+entry = "widget.luau"
+
+  # Per widget instance: the number of Fissati next to the icon
+  [[widget.setting]]
+  key = "show_count"
+  type = "bool"
+  label_key = "settings.show_count.label"
+  description_key = "settings.show_count.description"
+  default = false

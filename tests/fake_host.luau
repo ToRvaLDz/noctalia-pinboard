@@ -886,6 +886,7 @@ function M:_bindings(rt, hostId)
       if type(key) ~= "string" then
         violation(h, "bad argument #1 to 'get' (string expected)")
       end
+      table.insert(rt.reads, key)
       local json = h.state[key]
       if json == nil then
         return nil
@@ -1378,6 +1379,7 @@ function M:start(name, opts)
     entry = entry,
     config = copyMap(opts ~= nil and opts.config or {}),
     toggles = {},
+    reads = {}, -- every key this runtime read with state.get, in order
     mailbox = {},
     logs = {},
     trCalls = {},
