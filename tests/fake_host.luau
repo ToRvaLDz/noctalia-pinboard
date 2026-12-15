@@ -1,5 +1,6 @@
 --!nonstrict
--- A fake Noctalia host that runs the real service.luau and panel.luau.
+-- A fake Noctalia host that runs the real service.luau, panel.luau, widget.luau
+-- and tile.luau.
 --
 -- Each entry is compiled with loadstring and given a private env (setfenv)
 -- holding a fake `noctalia`, `ui`, `panel` and `require`, so the entry runs
@@ -25,6 +26,9 @@ local M = {}
 M.__index = M
 
 local MISSING = "entry sources missing: run tests/run.sh"
+
+-- The plugin id of pinboard/plugin.toml; a panel is addressed <id>:<entry id>.
+local PLUGIN_ID = "torvaldz/pinboard"
 
 -- luau_host.cpp:69-71 (timeout range), 73-74 (caps).
 local MIN_TIMEOUT_MS = 50
@@ -94,8 +98,13 @@ end
 
 -- Entries ---------------------------------------------------------------
 
+-- The entry kind of each runner name: widget is the bar widget ([[widget]]),
+-- tile the control-center tile ([[shortcut]]); anything else is a service.
+local ENTRY_KINDS = { panel = "panel", widget = "widget", tile = "shortcut" }
+
 -- The entries the runner passes on the command line: -a service <src> panel
--- <src>. A bare `luau tests/host_*_spec.luau` has none and fails right here.
+-- <src> widget <src> tile <src>. A bare `luau tests/host_*_spec.luau` has none
+-- and fails right here.
 function M.args(...)
   local args = { ... }
   local entries = {}
@@ -104,7 +113,7 @@ function M.args(...)
     if type(name) == "string" and type(src) == "string" then
       entries[name] = {
         src = src,
-        kind = name == "panel" and "panel" or "service",
+        kind = ENTRY_KINDS[name] or "service",
         chunk = "@pinboard/" .. name .. ".luau",
       }
     end
@@ -144,6 +153,9 @@ function M.new(entries)
     dataDir = "/data/torvaldz/pinboard",
     -- plugin.toml [[setting]] defaults
     settings = { max_image_mb = 10, export_dir = "~/Documents/Pinboard" },
+    -- [[widget.setting]] defaults: seeded into widget runtimes only
+    -- (plugin_manifest.cpp:474-523; manifest.mdx "Settings schema")
+    widgetSettings = { show_count = false },
     home = "/home/torvaldz", -- $HOME as the host reads it for expandPath; nil or "" is unset
     config = {},
   }, M)
@@ -226,8 +238,15 @@ function Runtime:_runOne()
   local ok, err = pcall(ev.fn)
   self.pointer = false
   self:_applyClose()
+  local toggles = self.toggles
+  self.toggles = {}
   if not ok then
     error(err, 0)
+  end
+  -- togglePanel is a side effect applied after the callback returned
+  -- (script_runtime.cpp:216-221; luau_host.cpp:778-786, 3790-3796)
+  for _, entry in ipairs(toggles) do
+    self.h:_togglePanel(entry)
   end
 end
 
@@ -329,6 +348,37 @@ function Runtime:menu(itemId)
       fn(itemId, menu.context)
     else
       fn(itemId)
+    end
+  end)
+end
+
+-- The bar widget calls onClick (left) and onRightClick (right)
+-- (plugin_widget.cpp:160-179); the tile calls the same two
+-- (plugin_shortcut.cpp:238-248). A widget's middle click is the host's own
+-- settings binding and never reaches the script (widget_gesture_defaults.cpp
+-- :14-18); the tile has no middle click. The call is only enqueued and takes
+-- no arguments; a global the script does not define is skipped.
+local POINTER_CALLS = {
+  widget = { left = "onClick", right = "onRightClick" },
+  shortcut = { left = "onClick", right = "onRightClick" },
+}
+
+function Runtime:tap(button)
+  local calls = POINTER_CALLS[self.entry.kind]
+  if calls == nil then
+    error("tap: the " .. self.entry.kind .. " entry has no pointer calls", 2)
+  end
+  if button == "middle" and self.entry.kind == "widget" then
+    return
+  end
+  local name = calls[button]
+  if name == nil then
+    error("tap: unknown button '" .. tostring(button) .. "'", 2)
+  end
+  self:post(function()
+    local fn = self.env[name]
+    if type(fn) == "function" then
+      fn()
     end
   end)
 end
@@ -992,15 +1042,39 @@ function M:_bindings(rt, hostId)
   end
 
   -- R11 other bindings.
+  -- A widget instance has its own values (rt.config) over the plugin's
+  -- (h.config); an entry-level setting exists for that entry kind only.
   nc.getConfig = function(key) -- plugin_bindings.cpp:903-925
-    if h.settings[key] == nil then
+    local default = h.settings[key]
+    if default == nil and rt.entry.kind == "widget" then
+      default = h.widgetSettings[key]
+    end
+    if default == nil then
       table.insert(h.warnings, "plugin read undeclared setting '" .. tostring(key) .. "'")
       return nil
+    end
+    if rt.config[key] ~= nil then
+      return rt.config[key]
     end
     if h.config[key] ~= nil then
       return h.config[key]
     end
-    return h.settings[key]
+    return default
+  end
+  -- luau_host.cpp:778-786: a panel id, applied after the callback. Stricter
+  -- than the host on purpose: an id that is not a started panel of this plugin
+  -- raises here (the host drops it silently, script_api_context.h:291-295).
+  nc.togglePanel = function(panelId)
+    if type(panelId) ~= "string" then
+      violation(h, "bad argument #1 to 'togglePanel' (string expected)")
+    end
+    local prefix = PLUGIN_ID .. ":"
+    local entry = panelId:sub(1, #prefix) == prefix and panelId:sub(#prefix + 1) or nil
+    local target = entry ~= nil and h.entries[entry] or nil
+    if target == nil or target.kind ~= "panel" or h.runtimes[entry] == nil then
+      violation(h, "togglePanel: no started panel '" .. panelId .. "'")
+    end
+    table.insert(rt.toggles, entry)
   end
   nc.log = function(msg) -- luau_host.cpp:290-297
     if type(msg) == "number" then
@@ -1129,6 +1203,99 @@ function M:_panelBindings(rt)
   }
 end
 
+-- What a bar widget shows, as the host keeps it: no text hides the label
+-- (plugin_widget.cpp:418-429); setGlyph shows the glyph (431-453). A tooltip
+-- is a string or rows; an empty string, nil or no rows clears it
+-- (plugin_bindings.cpp:147-190, plugin_widget.cpp:495-516).
+local function widgetPresentation(previous)
+  return { text = "", tooltip = previous ~= nil and previous.tooltip or nil }
+end
+
+local function tooltipOf(h, value)
+  if value == nil or value == "" then
+    return nil
+  elseif type(value) == "string" then
+    return value
+  elseif type(value) ~= "table" then
+    violation(h, "barWidget.setTooltip: expected string, row table, or nil")
+  end
+  local rows = {}
+  for _, row in ipairs(value) do
+    if type(row) == "table" then
+      local key, text = row.key or row[1] or "", row.value or row[2] or ""
+      if key ~= "" or text ~= "" then
+        table.insert(rows, { key = key, value = text })
+      end
+    end
+  end
+  return #rows > 0 and rows or nil
+end
+
+-- barWidget.* (plugin_bindings.cpp:254-270). Only what the plugin's widget
+-- needs is faked and every other member raises, so a render() tree or an image
+-- is noticed (the mockup gate of the plan rests on the widget never drawing its
+-- own tree). The patch is recorded at the call; the host applies it after the
+-- callback, which a spec cannot tell apart. Stricter than the host on purpose:
+-- setText and setGlyph take strings only (luaL_checklstring also accepts
+-- numbers, 38-55).
+function M:_widgetBindings(rt)
+  local h = self
+  local function checkString(value, api)
+    if type(value) ~= "string" then
+      violation(h, "barWidget." .. api .. ": bad argument #1 (string expected)")
+    end
+    return value
+  end
+  return setmetatable({
+    setText = function(text)
+      rt.shown.text = checkString(text, "setText")
+    end,
+    setGlyph = function(name)
+      rt.shown.glyph = checkString(name, "setGlyph")
+    end,
+    setTooltip = function(value)
+      rt.shown.tooltip = tooltipOf(h, value)
+    end,
+    clearTooltip = function()
+      rt.shown.tooltip = nil
+    end,
+  }, {
+    __index = function(_, member)
+      violation(h, "unfaked host call barWidget." .. tostring(member))
+    end,
+  })
+end
+
+-- shortcut.* (plugin_bindings.cpp:316-345): one icon sets both states.
+function M:_shortcutBindings(rt)
+  local h = self
+  return setmetatable({
+    setLabel = function(label)
+      if type(label) ~= "string" then
+        violation(h, "shortcut.setLabel: bad argument #1 (string expected)")
+      end
+      rt.shown.label = label
+    end,
+    setIcon = function(on, off)
+      if type(on) ~= "string" then
+        violation(h, "shortcut.setIcon: bad argument #1 (string expected)")
+      end
+      rt.shown.iconOn = on
+      rt.shown.iconOff = type(off) == "string" and off or on
+    end,
+    setActive = function(active)
+      rt.shown.active = active ~= nil and active ~= false
+    end,
+    setEnabled = function(enabled)
+      rt.shown.enabled = enabled ~= nil and enabled ~= false
+    end,
+  }, {
+    __index = function(_, member)
+      violation(h, "unfaked host call shortcut." .. tostring(member))
+    end,
+  })
+end
+
 -- R9 (luau_host.cpp:4122-4126): a relative path ending in .luau; only the
 -- plugin's own ./lib modules exist. They map to ../pinboard/lib/<name> of the
 -- CLI, shared by every runtime (the libs are stateless).
@@ -1175,6 +1342,16 @@ function M:_load(rt)
   FakeUi.install(env)
   if rt.entry.kind == "panel" then
     env.panel = self:_panelBindings(rt)
+  elseif rt.entry.kind == "widget" then
+    -- a script reload clears the glyph and the label (plugin_widget.cpp
+    -- :891-924) and keeps the tooltip
+    rt.shown = widgetPresentation(rt.shown)
+    env.barWidget = self:_widgetBindings(rt)
+  elseif rt.entry.kind == "shortcut" then
+    -- a script reload resets the tile's presentation (plugin_shortcut.cpp
+    -- :152-181)
+    rt.shown = { label = "", iconOn = "circle", iconOff = "circle", active = false, enabled = true }
+    env.shortcut = self:_shortcutBindings(rt)
   end
   local chunk, err = loadstring(rt.entry.src, rt.entry.chunk)
   if chunk == nil then
@@ -1184,15 +1361,23 @@ function M:_load(rt)
   chunk()
 end
 
-function M:start(name)
+-- opts.as names this runtime when the entry has more than one instance (two
+-- bar widgets on two monitors); opts.config holds the instance's own settings.
+function M:start(name, opts)
   local entry = self.entries[name]
   if entry == nil then
     error("no entry named " .. tostring(name), 2)
   end
+  local as = opts ~= nil and opts.as or name
+  if self.runtimes[as] ~= nil then
+    error("a runtime named " .. tostring(as) .. " is already running", 2)
+  end
   local rt = setmetatable({
     h = self,
-    name = name,
+    name = as,
     entry = entry,
+    config = copyMap(opts ~= nil and opts.config or {}),
+    toggles = {},
     mailbox = {},
     logs = {},
     trCalls = {},
@@ -1207,11 +1392,24 @@ function M:start(name)
     closeRequested = false,
   }, Runtime)
   rt.drv = FakeUi.driver(rt)
-  self.runtimes[name] = rt
+  self.runtimes[as] = rt
   table.insert(self.order, rt)
   self:_load(rt)
   self:_assertClean()
   return rt
+end
+
+-- The toggle of a panel: it opens, or closes when it is open. The control
+-- center it would replace is not modelled (panel_manager.cpp:665-671,
+-- 1851-1866: one active slot), so a spec closes the panel itself first.
+function M:_togglePanel(entry)
+  local target = self.runtimes[entry]
+  if target.isOpen then
+    target.closeRequested = true
+    target:_applyClose()
+  else
+    target:open()
+  end
 end
 
 -- R3 reload, step by step (script_runtime.cpp):

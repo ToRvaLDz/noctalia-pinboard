@@ -1243,6 +1243,226 @@ T.test("settings: export_dir defaults to ~/Documents/Pinboard, as plugin.toml de
   T.eq(nc.getConfig("export_dir"), "/tmp/out")
 end)
 
+-- Bar widget and control-center tile ------------------------------------------
+
+T.test("args: widget is a bar widget entry and tile a shortcut entry", function()
+  local entries = FakeHost.args("service", "a", "widget", "b", "tile", "c")
+  T.eq(entries.widget.kind, "widget")
+  T.eq(entries.widget.chunk, "@pinboard/widget.luau")
+  T.eq(entries.tile.kind, "shortcut")
+  T.eq(entries.tile.chunk, "@pinboard/tile.luau")
+  T.eq(entries.service.kind, "service")
+end)
+
+-- manifest.mdx "Settings schema" and plugin_manifest.cpp:474-523: a widget's
+-- [[widget.setting]] is its own and per instance; the plugin-level settings are
+-- seeded into every entry. luau_getConfig (plugin_bindings.cpp:903-925) warns
+-- and returns nil for a key the entry does not declare.
+T.test("settings: show_count is a widget setting, off by default, and an undeclared key elsewhere", function()
+  local h = mk({ w = { src = "", kind = "widget" }, s = "", t = { src = "", kind = "shortcut" } })
+  T.eq(h:start("w").nc.getConfig("show_count"), false)
+  T.eq(h.warnings, {})
+  T.eq(h:start("s").nc.getConfig("show_count"), nil)
+  T.eq(#h.warnings, 1)
+  T.truthy(h.warnings[1]:find("show_count", 1, true))
+  T.eq(h:start("t").nc.getConfig("show_count"), nil)
+  T.eq(#h.warnings, 2)
+end)
+
+T.test("settings: two instances of one entry keep their own values and share the plugin's", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local one = h:start("w", { as = "one", config = { show_count = true } })
+  local two = h:start("w", { as = "two" })
+  T.eq(one.nc.getConfig("show_count"), true)
+  T.eq(two.nc.getConfig("show_count"), false)
+  h:setConfig("max_image_mb", 4)
+  T.eq({ one.nc.getConfig("max_image_mb"), two.nc.getConfig("max_image_mb") }, { 4, 4 })
+  T.eq(one.name, "one")
+  T.truthy(h.runtimes.two == two)
+  local ok, err = pcall(h.start, h, "w", { as = "one" })
+  T.falsy(ok)
+  T.truthy(tostring(err):find("already running", 1, true), tostring(err))
+end)
+
+-- plugin_bindings.cpp:254-270 (barWidget.*), plugin_widget.cpp:418-453, 495-516.
+T.test("barWidget: setGlyph, setText and setTooltip are recorded, empty text and an empty tooltip clear", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local w = h:start("w")
+  T.eq(w.shown, { text = "" })
+  w.env.barWidget.setGlyph("pin")
+  w.env.barWidget.setText("3")
+  w.env.barWidget.setTooltip({ { "Click", "Open" }, { key = "Right click", value = "Pin" } })
+  T.eq(w.shown, { glyph = "pin", text = "3", tooltip = { { key = "Click", value = "Open" }, { key = "Right click", value = "Pin" } } })
+  w.env.barWidget.setText("")
+  w.env.barWidget.setTooltip("plain")
+  T.eq(w.shown.text, "")
+  T.eq(w.shown.tooltip, "plain")
+  w.env.barWidget.setTooltip("")
+  T.eq(w.shown.tooltip, nil)
+  w.env.barWidget.setTooltip({ { "a", "b" } })
+  w.env.barWidget.clearTooltip()
+  T.eq(w.shown.tooltip, nil)
+end)
+
+T.test("barWidget: a member that is not faked raises, a wrong argument is a violation", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local w = h:start("w")
+  expectViolation(h, function()
+    w.env.barWidget.render({})
+  end, "unfaked host call barWidget.render")
+  expectViolation(h, function()
+    w.env.barWidget.setImage("/x.png")
+  end, "unfaked host call barWidget.setImage")
+  expectViolation(h, function()
+    w.env.barWidget.setText(3)
+  end, "setText")
+  expectViolation(h, function()
+    w.env.barWidget.setTooltip(3)
+  end, "setTooltip")
+end)
+
+T.test("barWidget: a script reload clears the glyph and the label and keeps the tooltip", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local w = h:start("w")
+  w.env.barWidget.setGlyph("pin")
+  w.env.barWidget.setText("3")
+  w.env.barWidget.setTooltip("tip")
+  h:reload("w")
+  T.eq(w.shown, { text = "", tooltip = "tip" })
+  T.eq(w.env.barWidget ~= nil, true, "the new VM has its own barWidget")
+end)
+
+T.test("barWidget and shortcut exist only for their own entry kind", function()
+  local h = mk({ a = "", w = { src = "", kind = "widget" }, t = { src = "", kind = "shortcut" }, p = { src = "", kind = "panel" } })
+  local a, w, t, p = h:start("a"), h:start("w"), h:start("t"), h:start("p")
+  T.eq({ a.env.barWidget, a.env.shortcut }, {})
+  T.eq({ p.env.barWidget, p.env.shortcut }, {})
+  T.eq({ w.env.barWidget ~= nil, w.env.shortcut }, { true })
+  T.eq({ t.env.shortcut ~= nil, t.env.barWidget }, { true })
+end)
+
+-- plugin_bindings.cpp:316-345 (shortcut.*); plugin_shortcut.cpp:152-181.
+T.test("shortcut: setLabel and setIcon are recorded, one icon sets both states, and a reload resets them", function()
+  local h = mk({ t = { src = "", kind = "shortcut" } })
+  local t = h:start("t")
+  T.eq(t.shown, { label = "", iconOn = "circle", iconOff = "circle", active = false, enabled = true })
+  t.env.shortcut.setLabel("Pinboard")
+  t.env.shortcut.setIcon("pin")
+  T.eq({ t.shown.label, t.shown.iconOn, t.shown.iconOff, t.shown.active }, { "Pinboard", "pin", "pin", false })
+  t.env.shortcut.setIcon("pin", "x")
+  T.eq(t.shown.iconOff, "x")
+  t.env.shortcut.setActive(true)
+  T.eq(t.shown.active, true)
+  h:reload("t")
+  T.eq(t.shown, { label = "", iconOn = "circle", iconOff = "circle", active = false, enabled = true })
+end)
+
+T.test("shortcut: a member that is not faked raises, a label that is not a string is a violation", function()
+  local h = mk({ t = { src = "", kind = "shortcut" } })
+  local t = h:start("t")
+  expectViolation(h, function()
+    t.env.shortcut.setProgress(1)
+  end, "unfaked host call shortcut.setProgress")
+  expectViolation(h, function()
+    t.env.shortcut.setLabel(3)
+  end, "setLabel")
+end)
+
+-- A pointer on the widget or the tile enqueues onClick / onRightClick with no
+-- arguments (plugin_widget.cpp:160-179; plugin_shortcut.cpp:238-248).
+local CLICKS = [[
+calls = {}
+function onClick(...) table.insert(calls, "click " .. select("#", ...)) end
+function onRightClick(...) table.insert(calls, "right " .. select("#", ...)) end
+function onMiddleClick() table.insert(calls, "middle") end
+]]
+
+T.test("pointer: a left and a right tap call onClick and onRightClick on a drain, with no arguments", function()
+  local h = mk({ w = { src = CLICKS, kind = "widget" }, t = { src = CLICKS, kind = "shortcut" } })
+  local w, t = h:start("w"), h:start("t")
+  w:tap("left")
+  w:tap("right")
+  t:tap("right")
+  t:tap("left")
+  T.eq(w.env.calls, {}, "nothing runs before a drain")
+  h:drain()
+  T.eq(w.env.calls, { "click 0", "right 0" })
+  T.eq(t.env.calls, { "right 0", "click 0" })
+end)
+
+T.test("pointer: a middle click on a widget never reaches the script, and a service takes no tap", function()
+  local h = mk({ w = { src = CLICKS, kind = "widget" }, s = "" })
+  local w = h:start("w")
+  w:tap("middle")
+  h:drain()
+  T.eq(w.env.calls, {})
+  local ok = pcall(w.tap, w, "back")
+  T.falsy(ok, "an unknown button raises")
+  ok = pcall(h:start("s").tap, h.runtimes.s, "left")
+  T.falsy(ok, "a service has no pointer")
+end)
+
+T.test("pointer: a tap on a script without the global is skipped", function()
+  local h = mk({ w = { src = "", kind = "widget" } })
+  local w = h:start("w")
+  w:tap("left")
+  h:drain()
+end)
+
+-- luau_host.cpp:778-786, 3790-3796 and script_runtime.cpp:216-221: the toggle
+-- is a side effect applied after the callback returned, by panel id.
+local TOGGLE = [[
+function onClick()
+  noctalia.togglePanel("torvaldz/pinboard:panel")
+  seen = noctalia.state.get("k")
+end
+]]
+
+T.test("togglePanel: opens the panel after the callback, a second call closes it and onClose follows", function()
+  local h = mk({
+    w = { src = TOGGLE, kind = "widget" },
+    panel = { src = "closed = 0\nfunction onOpen(c) opened = c end\nfunction onClose() closed = closed + 1 end", kind = "panel" },
+  })
+  local w, p = h:start("w"), h:start("panel")
+  h:drain()
+  w:tap("left")
+  h:drain()
+  T.eq(p.isOpen, true)
+  T.eq(p.env.opened, "", "opened with no context")
+  w:tap("left")
+  h:drain()
+  T.eq(p.isOpen, false)
+  T.eq(p.env.closed, 1)
+end)
+
+T.test("togglePanel: a set made before it is already stored when the panel opens", function()
+  local src = 'function onClick() noctalia.state.set("pinboard.open_tab", "pins") noctalia.togglePanel("torvaldz/pinboard:panel") end'
+  local h = mk({
+    t = { src = src, kind = "shortcut" },
+    panel = { src = 'function onOpen() tab = noctalia.state.get("pinboard.open_tab") end', kind = "panel" },
+  })
+  local t, p = h:start("t"), h:start("panel")
+  t:tap("left")
+  h:drain()
+  T.eq(p.env.tab, "pins")
+end)
+
+T.test("togglePanel: an id that is not a started panel of the plugin raises", function()
+  local h = mk({ a = "", panel = { src = "", kind = "panel" } })
+  local a = h:start("a")
+  for _, id in ipairs({ "torvaldz/pinboard:nope", "torvaldz/pinboard:a", "other/plugin:panel", "panel", "" }) do
+    expectViolation(h, function()
+      a.nc.togglePanel(id)
+    end, "togglePanel: no started panel")
+  end
+  expectViolation(h, function()
+    a.nc.togglePanel("torvaldz/pinboard:panel")
+  end, "togglePanel: no started panel")
+  expectViolation(h, function()
+    a.nc.togglePanel(7)
+  end, "string expected")
+end)
+
 -- Frame ticks (panel.setNeedsFrameTick) -----------------------------------------
 
 -- plugin_bindings.cpp:672-676, 866 set the flag; plugin_panel.cpp:299-309 sends
