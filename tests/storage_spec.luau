@@ -156,6 +156,22 @@ T.test("load removes orphans, .incoming files and trash junk, keeping referenced
   T.eq(st.trashIds, {})
 end)
 
+T.test("load never purges trash/note-* files: they belong to the NoteCard store", function()
+  local nc, st = setup({ text(A, "a") })
+  put(nc, "trash/note-" .. B .. ".json", "{}")
+  put(nc, "trash/note-" .. C .. ".json", "{}")
+  put(nc, "trash/junk")
+  T.truthy(runLoad(st, nc))
+  T.eq(nc.names(D .. "/trash"), { "note-" .. B .. ".json", "note-" .. C .. ".json" })
+end)
+
+T.test("a damaged load keeps trash/note-* files too", function()
+  local nc, st = setup("{")
+  put(nc, "trash/note-" .. B .. ".json", "{}")
+  runLoad(st, nc)
+  T.eq(nc.names(D .. "/trash"), { "note-" .. B .. ".json" })
+end)
+
 T.test("load clears trashIds", function()
   local nc, st = setup()
   st.trashIds[A] = true

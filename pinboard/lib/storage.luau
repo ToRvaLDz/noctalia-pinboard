@@ -155,7 +155,8 @@ function M:startup(list)
     local purge = {}
     for _, name in ipairs(trash) do
       -- a damaged load may have lost pins: their staged images stay
-      local keep = protected[name] or (self.skipOrphans and not name:match("%.json$"))
+      -- note-<id>.json belongs to the NoteCard store, which purges its own
+      local keep = protected[name] or name:sub(1, 5) == "note-" or (self.skipOrphans and not name:match("%.json$"))
       if not keep then
         table.insert(purge, name)
       end
