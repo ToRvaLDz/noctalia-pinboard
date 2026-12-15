@@ -221,7 +221,7 @@ T.test("a damaged index: the texts are adopted in memory, pins.json is replaced 
   local nc = F.current({ F.text(A, "a"), F.text(B, "b") })
   nc.fs[INDEX] = "{"
   local p = F.start(nc)
-  T.eq({ F.ids(p.st.list), nc.fs[INDEX], p.st.dirty }, { { B, A }, "{", true })
+  T.eq({ F.ids(p.st.list), nc.fs[INDEX] }, { { B, A }, "{" })
   F.create(p, C, "c")
   T.eq(F.storedIds(nc), { C, B, A })
 end)

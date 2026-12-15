@@ -42,7 +42,6 @@ function M.new(deps)
     order = {}, -- list plus the deleted pins of `trashed`, in their slots
     trashIds = {}, -- ids staged in trash/ (live in memory only)
     trashed = {}, -- id -> { pin } of deletes that can still be restored
-    dirty = false, -- memory holds something pins.json does not
     skipOrphans = false, -- the index was damaged or missing: nothing is purged
     pendingBackups = {}, -- { name, bytes } of the backup copies that failed to write
     blocked = false, -- pins.json could not be read: never overwrite it
@@ -124,7 +123,6 @@ function M:commit(list)
   end
   self.list = list
   self.order = self.deps.pins.mergeOrder(self.order, list, self.trashed)
-  self.dirty = false
   return true
 end
 
@@ -234,7 +232,6 @@ function M:deletePin(id)
   local rest = pins.remove(self.list, id)
   if staged and self:save(rest) then
     self.list = rest
-    self.dirty = false
     self.trashed[id] = { pin = pin }
     self.order = pins.mergeOrder(self.order, rest, self.trashed)
     return "deleted"
@@ -311,7 +308,6 @@ function M:putBack(pin)
     return "failed"
   end
   self.list = list
-  self.dirty = false
   self.trashed[id] = nil
   self.trashIds[id] = nil
   return "restored"
@@ -352,7 +348,7 @@ function M:reload(ctx, cb)
 end
 
 function M:begin(s)
-  self.loaded, self.blocked, self.dirty, self.skipOrphans = false, false, false, false
+  self.loaded, self.blocked, self.skipOrphans = false, false, false
   self.pendingBackups = {}
   s.list, s.held, s.changed = {}, {}, false
   if not self:ensureDirs() then
@@ -464,7 +460,6 @@ function M:commitMigration(s)
   local copied = self:backup(LEGACY_COPY, s.original)
   if s.holdTexts or not copied or not self:write(s.list) then
     s.keepIndex, s.holdTexts = true, true
-    self.dirty = true
     self:fail("notify.save_failed")
   end
   s.changed = false
@@ -630,10 +625,9 @@ end
 function M:settle(s)
   local lost = self:dropLost(s)
   self:cleanUp(s)
-  if s.changed and (s.keepIndex or #self.pendingBackups > 0) then
-    self.dirty = true
-  elseif s.changed and not self:write(s.list) then
-    self.dirty = true
+  -- with a backup still to be written the next change saves the list
+  local canWrite = not s.keepIndex and #self.pendingBackups == 0
+  if s.changed and canWrite and not self:write(s.list) then
     self:fail("notify.save_failed")
   end
   self:swapMemory(s)
