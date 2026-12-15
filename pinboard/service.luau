@@ -286,8 +286,9 @@ local function pinJob(src)
   end
 end
 
--- Pins the text of one entry of Noctalia's native clipboard history. Like the
--- widget's pin it raises no success notification: only the widget has one (#8).
+-- Pins the text of one entry of Noctalia's native clipboard history. Like a
+-- panel or IPC pin it raises no success notification: only the widget's pin
+-- confirms itself (#8).
 local function historyPinJob(entryId)
   return function(ctx)
     capture.runEntry(ctx, deps, entryId)
