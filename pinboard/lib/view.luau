@@ -8,17 +8,26 @@ local M = {}
 M.PREVIEW_MAX_CHARS = 500
 local ELLIPSIS = "…"
 
--- Every gsub below is guarded by a plain find (`string.find(s, x, 1, true)`):
--- on the host each pattern step calls the interrupt hook that enforces the
--- 25 ms callback budget, so a gsub over 100 rows costs milliseconds even when
--- nothing matches, while a plain find is one native call. Do not "simplify"
--- the guards away, and do not swap the loop in flatPreview for a pattern such
--- as `%s*[\r\n]%s*`, which is also quadratic on a whitespace run.
+-- Nothing below runs a Lua pattern over the text, and every search is a plain
+-- find (`string.find(s, x, 1, true)`): on the host each pattern step calls the
+-- interrupt hook that enforces the 25 ms callback budget, so a gsub over 100
+-- rows costs milliseconds even when nothing matches, while a plain find is one
+-- native call per match. Do not "simplify" this to gsub, and do not use a
+-- pattern such as `%s*[\r\n]%s*`, which is also quadratic on a whitespace run.
 local function replaceAll(s, from, to)
-  if s:find(from, 1, true) == nil then
+  local at = s:find(from, 1, true)
+  if at == nil then
     return s
   end
-  return (s:gsub(from, to))
+  local pieces, n, pos, step = {}, 0, 1, #from
+  while at ~= nil do
+    n += 1
+    pieces[n] = s:sub(pos, at - 1)
+    pos = at + step
+    at = s:find(from, pos, true)
+  end
+  pieces[n + 1] = s:sub(pos)
+  return table.concat(pieces, to)
 end
 
 -- What a row label shows for a text pin. Leading whitespace is skipped first,
@@ -45,31 +54,41 @@ function M.preview(text)
   return shown
 end
 
--- Whitespace as %s reads it: space, \t \n \v \f \r.
-local function isSpace(byte)
-  return byte == 32 or (byte >= 9 and byte <= 13)
-end
+-- Whitespace next to a line break, as it stands after preview (tabs are
+-- already spaces): when none of these is in the text, every break is just
+-- replaced and foldBreaks has nothing to trim.
+local PADDED_BREAKS = { "\n\n", " \n", "\n ", "\v\n", "\n\v", "\f\n", "\n\f" }
 
 -- `s` has only "\n" as a line break. Every run of whitespace that holds a
 -- break becomes one space; whitespace away from a break is kept. A plain find
--- walks the breaks and only the edges of each piece are looked at, so the cost
--- is linear whatever the whitespace.
+-- walks the breaks and only the edges of each piece are looked at (whitespace
+-- as %s reads it: space, \t \n \v \f \r), so the cost is linear whatever the
+-- whitespace.
 local function foldBreaks(s)
-  local pieces, pos, len = {}, 1, #s
+  local pieces, n, pos, len = {}, 0, 1, #s
   while true do
     local nl = s:find("\n", pos, true)
     local from, to = pos, (nl or len + 1) - 1
     local first, last = pos == 1, nl == nil
-    while not first and from <= to and isSpace(s:byte(from)) do
-      from += 1
+    if not first then
+      local c = s:byte(from)
+      while c ~= nil and from <= to and (c == 32 or (c >= 9 and c <= 13)) do
+        from += 1
+        c = s:byte(from)
+      end
     end
-    while not last and to >= from and isSpace(s:byte(to)) do
-      to -= 1
+    if not last then
+      local c = s:byte(to)
+      while c ~= nil and to >= from and (c == 32 or (c >= 9 and c <= 13)) do
+        to -= 1
+        c = s:byte(to)
+      end
     end
     -- a blank piece between two breaks adds nothing; the first and the last
     -- one stay, they carry the space of a break at either end
     if from <= to or first or last then
-      table.insert(pieces, s:sub(from, to))
+      n += 1
+      pieces[n] = s:sub(from, to)
     end
     if nl == nil then
       break
@@ -79,19 +98,27 @@ local function foldBreaks(s)
   return table.concat(pieces, " ")
 end
 
+-- The breaks other than LF (CRLF is already LF after preview).
+local OTHER_BREAKS = { "\r", "\u{2028}", "\u{2029}" }
+
 -- The preview as one paragraph, for a box of a fixed height: the host's maxLines
 -- counts the lines of each paragraph (pango_layout_set_height), so a text with
 -- line breaks would draw more lines than that and leave the box. LF, CRLF, a
 -- lone CR, U+2028 and U+2029 are all line breaks here.
 function M.flatPreview(text)
   local flat = M.preview(text)
-  for _, separator in ipairs({ "\r", "\u{2028}", "\u{2029}" }) do
+  for _, separator in ipairs(OTHER_BREAKS) do
     flat = replaceAll(flat, separator, "\n")
   end
   if flat:find("\n", 1, true) == nil then
     return flat
   end
-  return foldBreaks(flat)
+  for _, padded in ipairs(PADDED_BREAKS) do
+    if flat:find(padded, 1, true) ~= nil then
+      return foldBreaks(flat)
+    end
+  end
+  return replaceAll(flat, "\n", " ")
 end
 
 local function trim(s)
