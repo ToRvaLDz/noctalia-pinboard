@@ -128,7 +128,7 @@ end
 -- The three rows of a card's menu, in order: action, glyph, label key, colour.
 local MENU_ROWS = {
   { action = "open", glyph = "pencil", text = "panel.open", color = "on_surface" },
-  { action = "export", glyph = "download", text = "panel.export_txt", color = "on_surface" },
+  { action = "export", glyph = "arrow-bar-to-down", text = "panel.export_txt", color = "on_surface" },
   { action = "delete", glyph = "trash", text = "panel.delete", color = "error" },
 }
 local MENU_ROW_HEIGHT = 28
@@ -231,7 +231,7 @@ local function menuButton(kit, id, isOpen, h)
 end
 
 -- One NoteCard: a drop zone (the surface), the colour layer, the content and the
--- menu button. The content is the drag source with the title and the preview,
+-- dots or X button. The content is the drag source with the title and the preview,
 -- or, while the card's menu is open, the three menu rows (and the face is no
 -- longer a click target, so the padding does not open the card). The drag
 -- source covers its whole area with its own input, so the button is its

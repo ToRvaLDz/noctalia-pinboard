@@ -186,7 +186,7 @@ T.test("menu: three rows of 28 px with their glyphs, and Delete in the error col
   h:drain()
   local expect = {
     { key = "menu-open:" .. A, glyph = "pencil", text = "panel.open", color = "on_surface" },
-    { key = "menu-export:" .. A, glyph = "download", text = "panel.export_txt", color = "on_surface" },
+    { key = "menu-export:" .. A, glyph = "arrow-bar-to-down", text = "panel.export_txt", color = "on_surface" },
     { key = "menu-delete:" .. A, glyph = "trash", text = "panel.delete", color = "error" },
   }
   for _, want in ipairs(expect) do
