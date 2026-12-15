@@ -3,7 +3,7 @@ local T = require("./assert")
 local autosave = require("../pinboard/lib/autosave")
 
 local ID = "19b1bebd900-0000000a"
-local LIMITS = { title = 256, body = 65536, colors = { "yellow", "green", "teal", "blue", "purple", "pink" } }
+local LIMITS = { title = 256, body = 4096, colors = { "yellow", "green", "teal", "blue", "purple", "pink" } }
 
 local function fresh(over)
   local args = {
@@ -75,9 +75,9 @@ end)
 
 T.test("a body at exactly the cap is accepted and one byte over is refused", function()
   local s = fresh()
-  local out, outcome = typed(s, "body", string.rep("b", 65536), 1000)
-  T.eq({ #out.draft.body, outcome }, { 65536, "accepted" })
-  out, outcome = typed(s, "body", string.rep("b", 65537), 1000)
+  local out, outcome = typed(s, "body", string.rep("b", 4096), 1000)
+  T.eq({ #out.draft.body, outcome }, { 4096, "accepted" })
+  out, outcome = typed(s, "body", string.rep("b", 4097), 1000)
   T.eq(outcome, "toolong")
   T.eq(out.draft, s.draft)
 end)
@@ -91,7 +91,7 @@ end)
 T.test("an over-cap text keeps the accepted draft, replaces the input and adds no pending save", function()
   local s = typed(fresh(), "body", "kept", 1000)
   autosave.flushed(s, 1)
-  local out, outcome = typed(s, "body", string.rep("b", 65537), 2000)
+  local out, outcome = typed(s, "body", string.rep("b", 4097), 2000)
   T.eq(outcome, "toolong")
   T.eq(out.draft.body, "kept")
   T.eq(out.gens.body, s.gens.body + 1)
@@ -213,9 +213,9 @@ end)
 
 T.test("the draft stays within the caps through any sequence of events", function()
   local s = fresh()
-  for _, size in ipairs({ 10, 65537, 65536, 70000, 5 }) do
+  for _, size in ipairs({ 10, 4097, 4096, 5000, 5 }) do
     s = typed(s, "body", string.rep("b", size), 1000)
-    T.truthy(#s.draft.body <= 65536)
+    T.truthy(#s.draft.body <= 4096)
   end
   T.eq(#s.draft.body, 5)
 end)

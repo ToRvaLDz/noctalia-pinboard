@@ -7,7 +7,12 @@ local M = {}
 M.VERSION = 1
 M.NOTES_DIR = "notes"
 M.ORDER_FILE = "notes-order.json"
-M.MAX_BODY_BYTES = 65536
+-- The host's multiline input asks Pango for the caret position of every
+-- character on each change (noctalia-v5 v5.7.0, lib/ui/controls/input.cpp:995-1000,
+-- lib/render/text/cairo_text_renderer.cpp:724-766), which is quadratic and runs
+-- on the shell's main thread: about 65 ms at 4 KiB, 270 ms at 8 KiB and 17 s at
+-- 64 KiB. Raise this only with a host that no longer does it.
+M.MAX_BODY_BYTES = 4096
 M.MAX_TITLE_BYTES = 256
 -- Measured against the host's 25 ms call budget (see the PLAN, decision 1).
 M.MAX_CARDS = 300

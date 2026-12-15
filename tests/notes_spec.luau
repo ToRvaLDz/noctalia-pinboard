@@ -8,7 +8,7 @@ local C = "19b1bebd902-0000000c"
 local D = "19b1bebd903-0000000d"
 
 T.test("the caps and the card limit are the approved numbers", function()
-  T.eq({ notes.MAX_BODY_BYTES, notes.MAX_TITLE_BYTES, notes.MAX_CARDS, notes.PREVIEW_BYTES }, { 65536, 256, 300, 300 })
+  T.eq({ notes.MAX_BODY_BYTES, notes.MAX_TITLE_BYTES, notes.MAX_CARDS, notes.PREVIEW_BYTES }, { 4096, 256, 300, 300 })
 end)
 
 T.test("fitsCaps accepts exactly the cap and refuses one byte over, for the title", function()
@@ -17,7 +17,7 @@ T.test("fitsCaps accepts exactly the cap and refuses one byte over, for the titl
 end)
 
 T.test("fitsCaps accepts exactly the cap and refuses one byte over, for the body", function()
-  T.truthy(notes.fitsCaps("", string.rep("b", 65536)))
+  T.truthy(notes.fitsCaps("", string.rep("b", 4096)))
   T.falsy(notes.fitsCaps("", string.rep("b", 65537)))
 end)
 
@@ -86,7 +86,7 @@ end)
 T.test("summaryPreview cuts at 300 bytes, exactly", function()
   T.eq(#notes.summaryPreview(string.rep("a", 300)), 300)
   T.eq(#notes.summaryPreview(string.rep("a", 301)), 300)
-  T.eq(#notes.summaryPreview(string.rep("a", 65536)), 300)
+  T.eq(#notes.summaryPreview(string.rep("a", 4096)), 300)
 end)
 
 T.test("summaryPreview never splits a multi-byte character", function()
@@ -155,7 +155,7 @@ T.test("decodeCard refuses every off-schema record", function()
 end)
 
 T.test("decodeCard accepts a card at both caps exactly", function()
-  local rec = notes.encodeCard(card(A, { title = string.rep("t", 256), body = string.rep("b", 65536) }))
+  local rec = notes.encodeCard(card(A, { title = string.rep("t", 256), body = string.rep("b", 4096) }))
   T.truthy(notes.decodeCard(rec, A))
 end)
 
