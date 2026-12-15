@@ -233,7 +233,7 @@ end
 -- What a row shows: the thumbnail of an image, the two-line preview of a text.
 local function rowContent(pin)
   if pin.kind ~= "image" then
-    return ui.label({ text = view.preview(pin.text), fontSize = 13, maxLines = 2, flexGrow = 1 })
+    return ui.label({ text = view.flatPreview(pin.text), fontSize = 13, maxLines = 2, flexGrow = 1 })
   end
   local path = imagePath(pin)
   if path == nil then
@@ -356,7 +356,7 @@ local function pinsBody()
       "search",
       40,
       "on_surface_variant/0.6",
-      tr("panel.no_match", { query = pins.trim(query) }),
+      tr("panel.no_match", { query = view.flatPreview(pins.trim(query)) }),
       tr("panel.no_match_hint")
     )
   end

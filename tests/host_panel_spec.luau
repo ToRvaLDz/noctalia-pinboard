@@ -225,6 +225,47 @@ T.test("trash A then trash B before a drain deletes both", function()
   T.eq(pnl.nc.state.get(CMD_KEY).seq, 2)
 end)
 
+T.test("a row label shows no line or paragraph separator, whatever the text", function()
+  local lines = {}
+  for i = 1, 20 do
+    lines[i] = "line " .. i
+  end
+  local bodies = {
+    table.concat(lines, "\n"),
+    table.concat(lines, "\r\n"),
+    table.concat(lines, "\r"),
+    table.concat(lines, "\u{2028}"),
+    table.concat(lines, "\u{2029}"),
+  }
+  local list = {}
+  for i, body in ipairs(bodies) do
+    list[i] = text(string.format("%x-%08x", 0x1a, i), body)
+  end
+  local _, _, pnl = bootOpen(list)
+  local shown = 0
+  for _, label in ipairs(pnl:texts()) do
+    if label:find("line 1", 1, true) ~= nil then
+      shown += 1
+      T.eq(label:find("[\r\n]") == nil, true, "no CR or LF in " .. string.format("%q", label))
+      T.eq(label:find("\u{2028}", 1, true) == nil and label:find("\u{2029}", 1, true) == nil, true, "no LS or PS")
+    end
+  end
+  T.eq(shown, #bodies, "every row was checked")
+end)
+
+T.test("the no-match title shows a multi-line query on one line", function()
+  local h, _, pnl = bootOpen({ text(A, "alpha") })
+  pnl:type(pnl:keys("search:")[1], "zz\nyy\r\nxx")
+  h:drain()
+  local last
+  for _, call in ipairs(pnl.trCalls) do
+    if call.key == "panel.no_match" then
+      last = call
+    end
+  end
+  T.eq(last.subst, { query = "zz yy xx" })
+end)
+
 -- Context menu --------------------------------------------------------------
 
 T.test("right click on trash opens the copy and delete menu with the pin id as context", function()

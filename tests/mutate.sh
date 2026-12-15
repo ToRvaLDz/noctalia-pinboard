@@ -17,6 +17,8 @@ host_service_spec.luau|service|if res.timedOut then|if false then
 host_service_spec.luau|service|      notifyDeleted(id)|
 host_panel_spec.luau|panel|view.capChildren(ui, children, "grp")|children
 host_panel_spec.luau|panel|sendCmd("move", payload, value)|sendCmd("move", value, payload)
+host_panel_spec.luau|panel|text = view.flatPreview(pin.text)|text = view.preview(pin.text)
+host_panel_spec.luau|panel|query = view.flatPreview(pins.trim(query))|query = pins.trim(query)
 host_service_spec.luau|service|  if ready then|  if true then
 host_service_spec.luau|service|    if src == WIDGET_SRC then|    if true then
 host_history_spec.luau|service|  elseif cmd.action == "pin-history" then|  elseif false then

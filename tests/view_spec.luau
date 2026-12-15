@@ -26,6 +26,34 @@ T.test("flatPreview has no line break left, whatever the kind", function()
   T.eq(view.flatPreview("plain  text"), "plain  text")
 end)
 
+T.test("flatPreview folds U+2028 and every other line separator into one space", function()
+  T.eq(view.flatPreview("one\u{2028}two"), "one two")
+  T.eq(view.flatPreview("a\u{2028}\u{2029}\r\n\rb"), "a b")
+  T.eq(view.flatPreview("a \u{2028} b"), "a b")
+end)
+
+T.test("flatPreview of many short lines is a single line", function()
+  local lines = {}
+  for i = 1, 20 do
+    lines[i] = "line " .. i
+  end
+  local out = view.flatPreview(table.concat(lines, "\n"))
+  T.eq(out:find("[\r\n]") == nil and out:find("\u{2028}", 1, true) == nil and out:find("\u{2029}", 1, true) == nil, true)
+  T.eq(out:sub(1, 20), "line 1 line 2 line 3")
+end)
+
+T.test("flatPreview keeps the same result for blank and padded lines", function()
+  T.eq(view.flatPreview("a\n"), "a ")
+  T.eq(view.flatPreview("a\n \n\t\nb"), "a b")
+  T.eq(view.flatPreview("a \t \n  b  "), "a b  ")
+  T.eq(view.flatPreview("a  b   c"), "a  b   c")
+end)
+
+T.test("flatPreview of a long whitespace run without a break is left as it is", function()
+  local text = "a" .. string.rep(" ", 400) .. "b"
+  T.eq(view.flatPreview(text), text)
+end)
+
 T.test("preview cuts at 500 code points and marks the cut", function()
   T.eq(view.preview(string.rep("a", 500)), string.rep("a", 500))
   T.eq(view.preview(string.rep("a", 501)), string.rep("a", 500) .. ELLIPSIS)
