@@ -585,7 +585,7 @@ T.test("ui driver: click and right click call with no args, type with the value"
     end
   end
   p.env.panel.render(ui.column({}, {
-    ui.row({ key = "r", onClick = record("click"), onRightClick = record("right") }),
+    ui.button({ key = "r", onClick = record("click"), onRightClick = record("right") }),
     ui.dragSource({ key = "src", dragType = "t", payload = "P", onClick = record("srcclick") }),
     ui.input({ key = "in", onChange = record("change") }),
   }))
@@ -1141,6 +1141,284 @@ T.test("drain is round-robin and FIFO per runtime", function()
   a.nc.state.set("k", { n = 2 })
   h:drain()
   T.eq(order, { "a1", "b1", "a2", "b2" })
+end)
+
+-- Paths and plurals (expandPath, trp) -------------------------------------------
+
+-- luau_host.cpp:1102-1108 over FileUtils::expandUserPath (lib/util/file_utils.h:47-60):
+-- only a leading "~" or "~/" is replaced, by $HOME; "~user", environment
+-- variables and anything else are left as they are, and an unset or empty
+-- HOME leaves the path unchanged.
+T.test("expandPath: a leading ~ and ~/ become the home directory", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.expandPath("~"), h.home)
+  T.eq(nc.expandPath("~/Documents/Pinboard"), h.home .. "/Documents/Pinboard")
+end)
+
+T.test("expandPath: ~user, environment variables and plain paths are left alone", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  for _, path in ipairs({ "~other/x", "$HOME/x", "/abs/~/x", "rel/x", "", "x~" }) do
+    T.eq(nc.expandPath(path), path)
+  end
+end)
+
+T.test("expandPath: without a home directory the path is unchanged", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  h.home = ""
+  T.eq(nc.expandPath("~/x"), "~/x")
+  h.home = nil
+  T.eq(nc.expandPath("~"), "~")
+end)
+
+T.test("expandPath: a non-string argument is an error", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  expectViolation(h, function()
+    nc.expandPath({})
+  end, "expandPath")
+end)
+
+-- luau_host.cpp:1678-1696: the count joins the substitutions as text (a whole
+-- number without decimals); the key picks <key>.one or <key>.other when the
+-- translations have them. The fake has no translations: it returns the key.
+T.test("trp: returns the key and records the count among the substitutions", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  T.eq(a.nc.trp("panel.notes_count", 3), "panel.notes_count")
+  T.eq(a.nc.trp("panel.notes_count", 1, { dir = "/x", n = 4, on = true }), "panel.notes_count")
+  T.eq(a.trCalls, {
+    { key = "panel.notes_count", plural = true, count = 3, subst = { count = "3" } },
+    { key = "panel.notes_count", plural = true, count = 1, subst = { dir = "/x", n = "4", on = "true", count = "1" } },
+  })
+end)
+
+T.test("trp: a count that is not a number is an error", function()
+  local h = mk({ a = "" })
+  local a = h:start("a")
+  expectViolation(h, function()
+    a.nc.trp("panel.notes_count", "many")
+  end, "trp")
+  expectViolation(h, function()
+    a.nc.trp("panel.notes_count")
+  end, "trp")
+end)
+
+T.test("settings: export_dir defaults to ~/Documents/Pinboard, as plugin.toml declares", function()
+  local h = mk({ a = "" })
+  local nc = h:start("a").nc
+  T.eq(nc.getConfig("export_dir"), "~/Documents/Pinboard")
+  T.eq(h.warnings, {})
+  h:setConfig("export_dir", "/tmp/out")
+  T.eq(nc.getConfig("export_dir"), "/tmp/out")
+end)
+
+-- Frame ticks (panel.setNeedsFrameTick) -----------------------------------------
+
+-- plugin_bindings.cpp:672-676, 866 set the flag; plugin_panel.cpp:299-309 sends
+-- onFrameTick(deltaMs) to an open panel only, deltaMs as the text of "{:.3F}",
+-- coalesced to the latest frame; 391-396 apply the flag after a call; 257-267
+-- resume it on the next open, and 255-285 stop it on close.
+local FRAME = [[
+ticks = {}
+function onFrameTick(delta) table.insert(ticks, delta) end
+]]
+
+T.test("frame tick: nothing is delivered until the panel asks for it", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p:frame(16)
+  h:drain()
+  T.eq(p.env.ticks, {})
+end)
+
+T.test("frame tick: an open panel gets onFrameTick with the delta as text", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p.env.panel.setNeedsFrameTick(true)
+  p:frame(16)
+  T.eq(p.env.ticks, {}, "nothing runs before a drain")
+  h:drain()
+  p:frame(16.6667)
+  p:frame(8)
+  h:drain()
+  T.eq(p.env.ticks, { "16.000", "8.000" })
+  T.eq(type(p.env.ticks[1]), "string")
+end)
+
+T.test("frame tick: frames before a drain are coalesced to the latest", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p.env.panel.setNeedsFrameTick(true)
+  p:frame(16)
+  p:frame(17)
+  p:frame(33.3333)
+  h:drain()
+  T.eq(p.env.ticks, { "33.333" })
+end)
+
+T.test("frame tick: setNeedsFrameTick(false) stops them", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p.env.panel.setNeedsFrameTick(true)
+  p.env.panel.setNeedsFrameTick(false)
+  p:frame(16)
+  h:drain()
+  T.eq(p.env.ticks, {})
+end)
+
+T.test("frame tick: none while the panel is closed, and they resume on the next open", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p.env.panel.setNeedsFrameTick(true)
+  p.env.panel.close()
+  h:drain()
+  p:frame(16)
+  h:drain()
+  T.eq(p.env.ticks, {})
+  p:open()
+  h:drain()
+  p:frame(16)
+  h:drain()
+  T.eq(p.env.ticks, { "16.000" })
+end)
+
+T.test("frame tick: a frame queued before a reload is dropped", function()
+  local h = mk({ p = { src = FRAME, kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  p.env.panel.setNeedsFrameTick(true)
+  p:frame(16)
+  h:reload("p")
+  h:drain()
+  T.eq(p.env.ticks, {})
+end)
+
+T.test("frame tick: a service has no panel table to ask with", function()
+  local h = mk({ s = "" })
+  local s = h:start("s")
+  T.eq(s.env.panel, nil)
+end)
+
+-- Pointer context (panel.openContextMenu) ---------------------------------------
+
+-- ui_tree_reconciler.cpp:2134-2155: only a button's onRightClick carries a
+-- pointer context. A left click (1052-1058, drag source 1641-1643) and a drop
+-- (1663-1665) do not, and plugin_bindings.cpp:848-854 then returns false.
+local function menuFrom(h, p, build, act)
+  local results = {}
+  p.env.panel.render(build(function()
+    table.insert(results, p.env.panel.openContextMenu({ items = { { id = "i", label = "Item" } }, onActivate = "onMenu" }))
+  end))
+  act()
+  h:drain()
+  return results
+end
+
+T.test("pointer: a button's right click can open a context menu", function()
+  local h = mk({ p = { src = "function onMenu() end", kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  local ui = p.env.ui
+  T.eq(menuFrom(h, p, function(open)
+    return ui.column({}, { ui.button({ key = "b", onRightClick = open }) })
+  end, function()
+    p:rightClick("b")
+  end), { true })
+end)
+
+T.test("pointer: a button's left click gets no pointer context", function()
+  local h = mk({ p = { src = "function onMenu() end", kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  local ui = p.env.ui
+  T.eq(menuFrom(h, p, function(open)
+    return ui.column({}, { ui.button({ key = "b", onClick = open }) })
+  end, function()
+    p:click("b")
+  end), { false })
+end)
+
+T.test("pointer: a drag source click and a drop get no pointer context", function()
+  local h = mk({ p = { src = "function onMenu() end", kind = "panel" } })
+  local p = h:start("p")
+  p:open()
+  local ui = p.env.ui
+  T.eq(menuFrom(h, p, function(open)
+    return ui.column({}, {
+      ui.dragSource({ key = "src", dragType = "t", payload = "P", onClick = open }),
+      ui.dropZone({ key = "zone", accepts = { "t" }, value = "v", onDrop = open }),
+    })
+  end, function()
+    p:click("src")
+    p:drag("src", "zone")
+  end), { false, false })
+end)
+
+T.test("pointer: only a button has a right click; any other node raises", function()
+  local h = mk({ p = { src = "", kind = "panel" } })
+  local p = h:start("p")
+  local ui = p.env.ui
+  p.env.panel.render(ui.column({}, {
+    ui.row({ key = "r", onRightClick = function() end }),
+    ui.dragSource({ key = "src", dragType = "t", payload = "P", onRightClick = function() end }),
+  }))
+  for _, key in ipairs({ "r", "src" }) do
+    local ok, err = pcall(p.rightClick, p, key)
+    T.falsy(ok, key)
+    T.truthy(tostring(err):find("button", 1, true), tostring(err))
+  end
+end)
+
+-- One mailbox, several keys (N10) ------------------------------------------------
+
+-- script_runtime.cpp:639-646, 547: every watch notification of a runtime is
+-- appended to its single mailbox, whichever key it came from, and the mailbox is
+-- drained in order (717-760). A set made before another, on a different key, is
+-- therefore handled first, whatever the order of the watches.
+T.test("state: sets on two keys reach one runtime in the order they were made", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  local seen = {}
+  b.nc.state.watch("cmd", function(v)
+    table.insert(seen, "cmd " .. v.n)
+  end)
+  b.nc.state.watch("save", function(v)
+    table.insert(seen, "save " .. v.n)
+  end)
+  a.nc.state.set("save", { n = 1 })
+  a.nc.state.set("cmd", { n = 1 })
+  a.nc.state.set("save", { n = 2 })
+  a.nc.state.set("cmd", { n = 2 })
+  T.eq(seen, {}, "nothing runs before a drain")
+  h:drain()
+  T.eq(seen, { "save 1", "cmd 1", "save 2", "cmd 2" })
+end)
+
+T.test("state: a set made inside a callback is queued behind what is already waiting", function()
+  local h = mk({ a = "", b = "" })
+  local a, b = h:start("a"), h:start("b")
+  local seen = {}
+  b.nc.state.watch("cmd", function(v)
+    table.insert(seen, "cmd " .. v.n)
+  end)
+  b.nc.state.watch("save", function(v)
+    table.insert(seen, "save " .. v.n)
+    if v.n == 1 then
+      b.nc.state.set("cmd", { n = 9 })
+    end
+  end)
+  a.nc.state.set("save", { n = 1 })
+  a.nc.state.set("cmd", { n = 1 })
+  h:drain()
+  T.eq(seen, { "save 1", "cmd 1", "cmd 9" })
 end)
 
 T.finish()

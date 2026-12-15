@@ -112,8 +112,12 @@ end
 --   drag        onDrop(payload, zone.value)   ui_tree_reconciler.cpp:1663-1665
 --               and the drop controller, accepted only when the zone lists the
 --               source's dragType (741-745).
--- A pointer event gives the callback a pointer context, which
--- panel.openContextMenu needs (plugin_bindings.cpp:848-854).
+-- Only a button's right click gives the callback a pointer context, which
+-- panel.openContextMenu needs (plugin_bindings.cpp:848-854): the reconciler wires
+-- setOnRightClickWithPointer on buttons alone (ui_tree_reconciler.cpp:2142-2155),
+-- while a left click (1052-1058, drag source 1641-1643) and a drop (1663-1665)
+-- pass the bare callback name. A right click on any other node is not delivered
+-- by the host at all, so the driver refuses it.
 function M.driver(rt)
   local drv = {}
 
@@ -141,11 +145,15 @@ function M.driver(rt)
     local cb = handler(node(key), "onClick", key)
     rt:post(function()
       cb()
-    end, { pointer = true })
+    end)
   end
 
   function drv.rightClick(key)
-    local cb = handler(node(key), "onRightClick", key)
+    local found = node(key)
+    if found.type ~= "button" then
+      error("node '" .. tostring(key) .. "' is a " .. found.type .. ", not a button: the host wires onRightClick on buttons only", 2)
+    end
+    local cb = handler(found, "onRightClick", key)
     rt:post(function()
       cb()
     end, { pointer = true })
@@ -172,7 +180,7 @@ function M.driver(rt)
     local payload, value = source.props.payload, zone.props.value
     rt:post(function()
       cb(payload, value)
-    end, { pointer = true })
+    end)
   end
 
   return drv

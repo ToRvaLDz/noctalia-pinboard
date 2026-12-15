@@ -73,6 +73,15 @@ local function parentOf(path)
   return path:match("^(.*)/[^/]+$")
 end
 
+-- luau_host.cpp:1634-1639: a whole number prints without decimals, anything
+-- else as std::to_string does (six).
+local function numberText(n)
+  if n == math.floor(n) and math.abs(n) < 2 ^ 63 then
+    return string.format("%d", n)
+  end
+  return string.format("%f", n)
+end
+
 -- Marks a directory and every ancestor (std::filesystem::create_directories).
 local function markDirs(dirs, path)
   local cur = ""
@@ -130,7 +139,9 @@ function M.new(entries)
     violations = {}, -- host contract errors, re-raised by the next drain
     clipboardOk = true,
     dataDir = "/data/torvaldz/pinboard",
-    settings = { max_image_mb = 10 }, -- plugin.toml [[setting]] defaults
+    -- plugin.toml [[setting]] defaults
+    settings = { max_image_mb = 10, export_dir = "~/Documents/Pinboard" },
+    home = "/home/torvaldz", -- $HOME as the host reads it for expandPath; nil or "" is unset
     config = {},
   }, M)
   self.nc.commands["wl-copy"] = true
@@ -251,6 +262,29 @@ function Runtime:open(context)
     local onOpen = self.env.onOpen
     if type(onOpen) == "function" then
       onOpen(given)
+    end
+  end)
+end
+
+-- One display frame. A panel that asked for them (panel.setNeedsFrameTick) and
+-- is open gets onFrameTick(deltaMs) with the delta as the text of "{:.3F}", and
+-- frames that pile up before the script runs collapse into the latest one
+-- (plugin_panel.cpp:299-309; the flag: plugin_bindings.cpp:672-676, 866).
+function Runtime:frame(deltaMs)
+  if not self.needsFrameTick or not self.isOpen then
+    return
+  end
+  if self.framePending ~= nil then
+    self.framePending.delta = deltaMs
+    return
+  end
+  local pending = { delta = deltaMs }
+  self.framePending = pending
+  self:post(function()
+    self.framePending = nil
+    local onFrameTick = self.env.onFrameTick
+    if type(onFrameTick) == "function" then
+      onFrameTick(string.format("%.3f", pending.delta))
     end
   end)
 end
@@ -940,6 +974,50 @@ function M:_bindings(rt, hostId)
     table.insert(rt.trCalls, { key = key, subst = subst })
     return key
   end
+  -- luau_host.cpp:1102-1108 over FileUtils::expandUserPath (lib/util/file_utils.h
+  -- :47-60): a leading "~" or "~/" becomes $HOME; "~user", variables and plain
+  -- paths stay, and so does every path while HOME is unset or empty.
+  nc.expandPath = function(path)
+    if type(path) ~= "string" then
+      violation(h, "bad argument #1 to 'expandPath' (string expected)")
+    end
+    local home = h.home
+    if path:sub(1, 1) ~= "~" or home == nil or home == "" then
+      return path
+    elseif #path == 1 then
+      return home
+    elseif path:sub(2, 2) == "/" then
+      return home .. "/" .. path:sub(3)
+    end
+    return path
+  end
+  -- luau_host.cpp:1678-1696 (numberToString 1634-1639, substitutions 1642-1664):
+  -- the count joins the substitutions as text, and the key picks <key>.one or
+  -- <key>.other when the translations have it. Like tr, this returns the key and
+  -- records the call; "plural" marks it.
+  nc.trp = function(key, count, subst)
+    if type(key) ~= "string" then
+      violation(h, "bad argument #1 to 'trp' (string expected)")
+    end
+    if type(count) ~= "number" then
+      violation(h, "bad argument #2 to 'trp' (number expected)")
+    end
+    local text = {}
+    for k, v in pairs(type(subst) == "table" and subst or {}) do
+      if type(k) == "string" then
+        if type(v) == "string" then
+          text[k] = v
+        elseif type(v) == "number" then
+          text[k] = numberText(v)
+        elseif type(v) == "boolean" then
+          text[k] = tostring(v)
+        end
+      end
+    end
+    text.count = numberText(count)
+    table.insert(rt.trCalls, { key = key, plural = true, count = count, subst = text })
+    return key
+  end
   nc.commandExists = function(name) -- luau_host.cpp:366
     return h.nc.commands[name] == true
   end
@@ -1000,6 +1078,10 @@ function M:_panelBindings(rt)
     end,
     openContextMenu = function(request)
       return openContextMenu(h, rt, request)
+    end,
+    -- plugin_bindings.cpp:672-676, 866: the flag; ticks only reach an open panel.
+    setNeedsFrameTick = function(needs)
+      rt.needsFrameTick = needs ~= nil and needs ~= false
     end,
   }
 end
@@ -1109,6 +1191,7 @@ function M:reload(name)
   end
   rt.mailbox = {}
   rt.updateQueued = false
+  rt.framePending = nil
   self:_removeWatchers(rt)
   local onExit = rt.env.onExit
   if type(onExit) == "function" then
