@@ -57,7 +57,7 @@ local function exportAllButton(kit, enabled, onClick)
   return headerButton(kit, {
     key = "note-export-all",
     kind = "outline",
-    glyph = "download",
+    glyph = "arrow-bar-to-down",
     text = kit.tr("panel.export_all"),
     weight = "medium",
     paddingH = 12,
@@ -187,6 +187,9 @@ local function card(kit, note, h)
       paddingV = CARD_PAD_V,
       gap = 4,
       align = "start",
+      onClick = function()
+        h.open(id)
+      end,
     }, { source, menu }),
   })
 end

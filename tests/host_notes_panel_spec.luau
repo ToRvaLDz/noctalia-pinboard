@@ -1,271 +1,19 @@
 --!nonstrict
--- The Note tab of the real pinboard/panel.luau against the real service through
--- the fake host: the Bacheca (columns, long grids, the limit), the edit view
--- (answers, autosave timing, every way out, colour, the caps) and the blocked
--- and empty states. Run it through tests/run.sh, which hands the entry sources in.
+-- The edit view of the Note tab against the real service through the fake host:
+-- opening a card and the answers, New, the autosave timing, every way out, the
+-- colour presets and the caps. Run it through tests/run.sh, which hands the
+-- entry sources in.
 local T = require("./assert")
 local FakeHost = require("./fake_host")
-local Json = require("./fake_json")
-local FakeUi = require("./fake_ui")
+local Fixture = require("./notes_panel_fixture")
 local notes = require("../pinboard/lib/notes")
 
-local BASE = FakeHost.args(...)
-
-local A = "1a-00000001"
-local B = "1b-00000002"
-local NOTES_KEY = "pinboard.notes"
-local BODY_KEY = "pinboard.note_body"
-local SAVE_KEY = "pinboard.note_save"
-local CMD_KEY = "pinboard.cmd"
-
-local function card(id, over)
-  local c = { id = id, title = "Title " .. id, body = "body " .. id, color = "green", created = 100, updated = 200 }
-  for k, v in pairs(over or {}) do
-    c[k] = v
-  end
-  return c
-end
-
-local function gen(n)
-  return string.format("%x-%08x", 4096 + n, n)
-end
-
-local function many(n)
-  local list = {}
-  for i = 1, n do
-    list[i] = card(gen(i), { title = "T" .. i, body = "b" .. i })
-  end
-  return list
-end
-
-local function seedNotes(h, list)
-  local order = {}
-  for i, c in ipairs(list) do
-    h:putFile(h.dataDir .. "/notes/" .. c.id .. ".json", Json.encode(notes.encodeCard(c)))
-    order[i] = c.id
-  end
-  h:putFile(h.dataDir .. "/notes-order.json", Json.encode(notes.encodeOrder(order)))
-  h.nc.dirs[h.dataDir .. "/notes"] = true
-  h.nc.dirs[h.dataDir .. "/trash"] = true
-end
-
-local function entries(panelSrc)
-  local out = {}
-  for name, entry in pairs(BASE) do
-    out[name] = entry
-  end
-  if panelSrc ~= nil then
-    out.panel = { src = panelSrc, kind = "panel", chunk = BASE.panel.chunk }
-  end
-  out.probe = { src = "", kind = "service", chunk = "@inline/probe.luau" }
-  return out
-end
-
--- Service, panel and a probe runtime that logs the writes of the panel in the
--- order they were made. The panel is open on the Note tab.
-local function boot(list, prepare, panelSrc)
-  local h = FakeHost.new(entries(panelSrc))
-  if list ~= nil then
-    seedNotes(h, list)
-  end
-  if prepare ~= nil then
-    prepare(h)
-  end
-  local svc = h:start("service")
-  local pnl = h:start("panel")
-  local probe = h:start("probe")
-  probe.log = {}
-  probe.nc.state.watch(SAVE_KEY, function(value)
-    table.insert(probe.log, { key = "save", value = value })
-  end)
-  probe.nc.state.watch(CMD_KEY, function(value)
-    table.insert(probe.log, { key = "cmd", value = value })
-  end)
-  h:drain()
-  pnl:open("notes")
-  h:drain()
-  return h, svc, pnl, probe
-end
-
-local function saves(probe)
-  local out = {}
-  for _, entry in ipairs(probe.log) do
-    if entry.key == "save" then
-      table.insert(out, entry.value)
-    end
-  end
-  return out
-end
-
-local function published(h)
-  local json = h.state[NOTES_KEY]
-  return json ~= nil and (Json.decode(json)) or nil
-end
-
-local function publishedIds(h)
-  local out = {}
-  for i, summary in ipairs(published(h).notes) do
-    out[i] = summary.id
-  end
-  return out
-end
-
-local function has(list, value)
-  for _, v in ipairs(list) do
-    if v == value then
-      return true
-    end
-  end
-  return false
-end
-
-local function titleKey(pnl)
-  return pnl:keys("note-title:")[1]
-end
-
-local function bodyKey(pnl)
-  return pnl:keys("note-body:")[1]
-end
-
-local function openCard(h, pnl, id)
-  pnl:click("card:" .. id)
-  h:drain()
-end
-
--- A change waits 800 ms: the clock moves, a frame arrives, the panel saves.
-local function waitAndTick(h, pnl, ms)
-  h:advance(ms)
-  pnl:frame(16)
-  h:drain()
-end
-
--- The Bacheca ---------------------------------------------------------------
-
-T.test("grid: three columns without a history column, a short last row is filled", function()
-  local _, _, pnl = boot(many(7))
-  T.eq(#pnl:keys("nrow:"), 3)
-  for i = 1, 3 do
-    T.eq(#pnl:find("nrow:" .. i).children, 3)
-  end
-  local last = pnl:find("nrow:3").children
-  T.eq({ last[1].type, last[2].type, last[3].type }, { "drop_zone", "box", "box" })
-  T.eq(#pnl:keys("card:"), 7)
-end)
-
-T.test("grid: two columns when the history column takes space", function()
-  local src = BASE.panel.src
-  local patched, n = src:gsub(
-    "local function historyColumn%(%): any%?\n  return nil\nend",
-    'local function historyColumn(): any?\n  return ui.label({ text = "history" })\nend'
-  )
-  T.eq(n, 1, "the history hook was found")
-  local _, _, pnl = boot(many(5), nil, patched)
-  T.eq(#pnl:keys("nrow:"), 3)
-  T.eq(#pnl:find("nrow:1").children, 2)
-  T.eq(#pnl:find("nrow:3").children, 2)
-  T.truthy(has(pnl:texts(), "history"))
-end)
-
-T.test("grid: a card shows its title, or a muted Untitled, and a three line preview", function()
-  local _, _, pnl = boot({ card(A, { title = "Shopping", body = "milk and eggs" }), card(B, { title = "", body = "no title" }) })
-  local face = pnl:find("card:" .. A).children[1]
-  T.eq(face.children[1].props.text, "Shopping")
-  T.eq(face.children[1].props.fontWeight, "semibold")
-  T.eq(face.children[2].props.text, "milk and eggs")
-  T.eq(face.children[2].props.maxLines, 3)
-  local untitled = pnl:find("card:" .. B).children[1].children[1]
-  T.eq(untitled.props.text, "panel.untitled")
-  T.eq(untitled.props.color, "on_surface_variant")
-end)
-
-T.test("grid: the card colour is the preset over the surface", function()
-  local _, _, pnl = boot({ card(A, { color = "pink" }) })
-  T.eq(pnl:find("drop:" .. A).props.fill, "surface_container")
-  T.eq(pnl:find("face:" .. A).props.fill, "#F28DB238")
-end)
-
-T.test("header: the count, with the plural form", function()
-  local _, _, pnl = boot(many(2))
-  T.eq(pnl:find("notes-count").props.text, "panel.note_count")
-  local call = nil
-  for _, c in ipairs(pnl.trCalls) do
-    if c.key == "panel.note_count" then
-      call = c
-    end
-  end
-  T.eq({ call.plural, call.count }, { true, 2 })
-end)
-
-T.test("empty: no cards shows the empty state and no count, and Export all is off", function()
-  local _, _, pnl = boot({})
-  T.truthy(has(pnl:texts(), "panel.notes_empty_title"))
-  T.truthy(has(pnl:texts(), "panel.notes_empty_hint"))
-  T.eq(pnl:find("notes-count").props.text, "")
-  T.eq(#pnl:keys("card:"), 0)
-  T.eq(pnl:find("note-export-all").props.onClick, nil)
-  T.truthy(type(pnl:find("note-new").props.onClick) == "function")
-end)
-
-T.test("loading: before the service has published the notes the tab says so", function()
-  local h = FakeHost.new(entries())
-  local pnl = h:start("panel")
-  pnl:open("notes")
-  h:drain()
-  T.truthy(has(pnl:texts(), "panel.notes_loading"))
-  T.eq(has(pnl:texts(), "panel.notes_empty_title"), false)
-end)
-
-T.test("blocked: an unreadable notes folder shows the error state, not the empty state", function()
-  local _, _, pnl = boot(nil, function(h)
-    h.nc.failOn("list", "/notes")
-  end)
-  T.truthy(has(pnl:texts(), "panel.notes_blocked_title"))
-  T.eq(has(pnl:texts(), "panel.notes_empty_title"), false)
-  T.eq(pnl:find("note-new").props.onClick, nil)
-  T.eq(pnl:find("note-export-all").props.onClick, nil)
-end)
-
-T.test("blocked with cards: they stay listed, read-only", function()
-  local _, _, pnl = boot({ card(A), card(B) }, function(h)
-    h.nc.failOn("list", "/notes")
-  end)
-  T.eq(#pnl:keys("card:"), 2)
-  T.eq(pnl:find("notes-count").props.text, "panel.notes_read_only")
-  T.eq(pnl:find("note-new").props.onClick, nil)
-end)
-
--- The limit (B13) ---------------------------------------------------------
-
-T.test("B13: New is enabled at 299 cards and disabled with the reason at 300", function()
-  local _, _, at299 = boot(many(299))
-  T.truthy(type(at299:find("note-new").props.onClick) == "function")
-  T.eq(at299:find("notes-count").props.text, "panel.note_count")
-  local _, _, at300 = boot(many(300))
-  T.eq(at300:find("note-new").props.onClick, nil)
-  T.eq(at300:find("notes-count").props.text, "panel.note_count_limited")
-  local _, _, over = boot(many(305))
-  T.eq(over:find("note-new").props.onClick, nil)
-  T.eq(#over:keys("card:"), 305)
-end)
-
-T.test("B13: a New refused in a race opens no edit view and says why", function()
-  local h, _, pnl, probe = boot(many(299))
-  -- another writer fills the last place; the panel has not seen it yet
-  probe.nc.state.set(SAVE_KEY, {
-    id = gen(900),
-    title = "x",
-    body = "y",
-    color = "blue",
-    create = true,
-    seq = 1,
-    src = "other",
-  })
-  pnl:click("note-new")
-  h:drain()
-  T.eq(pnl:find("note-card"), nil)
-  T.eq(pnl:find("note-back"), nil)
-  T.eq(pnl:find("notes-count").props.text, "panel.notes_limit")
-end)
+local X = Fixture.new(FakeHost.args(...))
+local card, boot, saves = X.card, X.boot, X.saves
+local published, publishedIds, has = X.published, X.publishedIds, X.has
+local titleKey, bodyKey, openCard, waitAndTick = X.titleKey, X.bodyKey, X.openCard, X.waitAndTick
+local A, B = Fixture.A, Fixture.B
+local BODY_KEY, CMD_KEY = Fixture.BODY_KEY, Fixture.CMD_KEY
 
 -- Open and the answers ------------------------------------------------------
 
@@ -660,139 +408,39 @@ T.test("caps: an over-cap title is refused the same way, and every way out saves
   T.eq(#saves(probe)[1].title, notes.MAX_TITLE_BYTES)
 end)
 
-T.test("caps: an over-cap change after a save leaves the draft and sends nothing new", function()
+T.test("caps: accepted text, then an over-cap change, then a tab switch sends one save with the accepted text", function()
   local h, _, pnl, probe = boot({ card(A) })
   openCard(h, pnl, A)
+  pnl:type(bodyKey(pnl), "accepted")
+  h:drain()
   pnl:type(bodyKey(pnl), string.rep("x", notes.MAX_BODY_BYTES + 1))
   h:drain()
   pnl:click("tab:pins")
   h:drain()
-  T.eq(#saves(probe), 0)
+  T.eq(#saves(probe), 1)
+  T.eq(saves(probe)[1].body, "accepted")
 end)
 
--- The menu ------------------------------------------------------------------
+-- The service restarts under an open card ------------------------------------
 
-T.test("menu: Export .txt and Delete send their commands for the card", function()
-  local h, _, pnl, probe = boot({ card(A, { title = "Out" }), card(B) })
-  pnl:rightClick("menu:" .. A)
-  h:drain()
-  pnl:menu("export")
-  h:drain()
-  local cmd = pnl.nc.state.get(CMD_KEY)
-  T.eq({ cmd.action, cmd.id }, { "note-export", A })
-  T.eq(h.nc.fs[h.home .. "/Documents/Pinboard/Out.txt"], "Out\n\nbody " .. A)
-  pnl:rightClick("menu:" .. B)
-  h:drain()
-  pnl:menu("delete")
-  h:drain()
-  T.eq(publishedIds(h), { A })
-  T.eq(probe.log[#probe.log].value.action, "note-delete")
-end)
-
-T.test("menu: a menu item for a card that is gone does nothing", function()
+T.test("edit: a service reload under an open card keeps the edit view and its pending text", function()
   local h, _, pnl, probe = boot({ card(A), card(B) })
-  pnl:rightClick("menu:" .. A)
+  openCard(h, pnl, A)
+  pnl:type(titleKey(pnl), "kept through the reload")
   h:drain()
-  pnl.nc.state.set(CMD_KEY, { action = "note-delete", id = A, seq = 50, src = "other" })
+  h:reload("service")
   h:drain()
-  local before = #probe.log
-  pnl:menu("delete")
-  h:drain()
-  T.eq(#probe.log, before)
+  T.truthy(pnl:find("note-card"), "the startup publish is not a deleted card")
+  waitAndTick(h, pnl, 800)
+  T.eq(#saves(probe), 1)
+  T.eq(published(h).notes[1].title, "kept through the reload")
 end)
 
-T.test("Export all sends note-export-all", function()
-  local h, _, pnl = boot(many(2))
-  pnl:click("note-export-all")
+T.test("edit: the face of a card, padding included, opens it", function()
+  local h, _, pnl = boot({ card(A) })
+  pnl:click("face:" .. A)
   h:drain()
-  T.eq(pnl.nc.state.get(CMD_KEY).action, "note-export-all")
-end)
-
--- Props -----------------------------------------------------------------------
-
-T.test("props: every node of every Note screen uses props the host knows", function()
-  local h, _, pnl = boot({ card(A), card(B, { title = "" }) })
-  T.eq(FakeUi.unknownProps(pnl.ui), {}, "the Bacheca")
-  pnl:click("card:" .. A)
-  pnl:_runOne()
-  T.eq(FakeUi.unknownProps(pnl.ui), {}, "loading")
-  h:drain()
-  T.eq(FakeUi.unknownProps(pnl.ui), {}, "the edit view")
-  pnl:type(bodyKey(pnl), string.rep("x", notes.MAX_BODY_BYTES + 1))
-  h:drain()
-  T.eq(FakeUi.unknownProps(pnl.ui), {}, "the too long message")
-  local _, _, empty = boot({})
-  T.eq(FakeUi.unknownProps(empty.ui), {}, "empty")
-  local _, _, blocked = boot(nil, function(host)
-    host.nc.failOn("list", "/notes")
-  end)
-  T.eq(FakeUi.unknownProps(blocked.ui), {}, "blocked")
-  local _, _, long = boot(many(300))
-  T.eq(FakeUi.unknownProps(long.ui), {}, "the limit")
-end)
-
--- Long grids ------------------------------------------------------------------
-
-local function maxChildren(node)
-  local most = #node.children
-  for _, child in ipairs(node.children) do
-    most = math.max(most, maxChildren(child))
-  end
-  return most
-end
-
-T.test("long grid: 769 cards in 3 columns keep every node under 256 children, in published order", function()
-  local list = many(769)
-  local h, _, pnl = boot(list)
-  T.eq(published(h).count, 769)
-  T.eq(pnl.ui.dropped, 0)
-  T.truthy(maxChildren(pnl.ui.root) <= 256)
-  T.eq(#pnl:keys("nrow:"), 257)
-  local shown = {}
-  for i, key in ipairs(pnl:keys("card:")) do
-    shown[i] = key:sub(6)
-  end
-  T.eq(shown, publishedIds(h))
-  -- card 769 is in the second group
-  T.truthy(pnl:find("ngrp:2") ~= nil)
-  T.eq(pnl:find("ngrp:2").children[1].props.key, "nrow:257")
-  -- the same spacing on every row, and no gap on the groups or the scroll
-  local first = pnl:find("nrow:1").props
-  for _, key in ipairs(pnl:keys("nrow:")) do
-    local props = pnl:find(key).props
-    T.eq({ props.height, props.gap, props.align, props.paddingV }, { first.height, first.gap, first.align, first.paddingV })
-  end
-  T.eq(pnl:find("notes-list").props.gap, nil)
-  for _, key in ipairs(pnl:keys("ngrp")) do
-    T.eq(pnl:find(key).props.gap, nil)
-  end
-end)
-
-T.test("long grid: dropping card 1 on card 769 moves it after it", function()
-  local list = many(769)
-  local h, _, pnl = boot(list)
-  pnl:drag("card:" .. list[1].id, "drop:" .. list[769].id)
-  h:drain()
-  local cmd = pnl.nc.state.get(CMD_KEY)
-  T.eq({ cmd.action, cmd.id, cmd.arg }, { "note-move", list[1].id, "after:" .. list[769].id })
-  T.eq(publishedIds(h)[769], list[1].id)
-end)
-
-T.test("long grid: dropping card 769 on card 1 moves it before it", function()
-  local list = many(769)
-  local h, _, pnl = boot(list)
-  pnl:drag("card:" .. list[769].id, "drop:" .. list[1].id)
-  h:drain()
-  local cmd = pnl.nc.state.get(CMD_KEY)
-  T.eq({ cmd.action, cmd.id, cmd.arg }, { "note-move", list[769].id, "before:" .. list[1].id })
-  T.eq(publishedIds(h)[1], list[769].id)
-end)
-
-T.test("drag: dropping a card on itself sends nothing", function()
-  local h, _, pnl, probe = boot(many(3))
-  pnl:drag("card:" .. gen(2), "drop:" .. gen(2))
-  h:drain()
-  T.eq(#probe.log, 0)
+  T.truthy(pnl:find("note-card"))
 end)
 
 T.finish()

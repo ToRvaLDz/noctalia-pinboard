@@ -174,7 +174,9 @@ function M.new(deps)
       local summary = summaryOf(edit.state.id)
       if summary ~= nil then
         edit.state = autosave.confirmed(edit.state, summary)
-      elseif not edit.state.create then
+      elseif isReady() and not edit.state.create then
+        -- the service's startup publish is not ready and lists nothing: it
+        -- does not say the card is gone
         dropEdit()
       end
     end
