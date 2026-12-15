@@ -4,9 +4,11 @@
 -- The stages run in this order, each in a callback of its own, and each can be
 -- repeated after a crash at any point:
 --   openIndex     read and decode pins.json; a version 1 store is migrated
---   listFolders   list the folders, undo the deletes that never committed
+--   listFolders   list the folders
+--   undoStaged    undo the deletes that never committed
 --   checkLegacy   compare the listed texts with pins.json.v1, once it exists
 --   adoptOrphans  take in the texts the index does not list
+--   keepUnlisted  after a damage: move the other files without a record away
 --   settle        drop the pins whose file is nowhere, clean up, save
 -- `s` is the state of one load: ctx, cb, purge, list (the pins so far), names
 -- (folder -> set of file names, nil when it could not be listed), changed (the
@@ -33,7 +35,8 @@ function M.begin(st, s)
     return M.unreadable(st, s, "data dir")
   end
   if st:isMissing(st.INDEX) then
-    st.skipOrphans, st.unlisted = true, true
+    st.skipOrphans = true
+    st:expectUnlisted()
     return M.next(st, s, M.listFolders)
   end
   st:read(s.ctx, st.INDEX, function(contents, err)
@@ -90,17 +93,42 @@ function M.openIndex(st, s, contents)
   end
   if legacy and list ~= nil then
     s.legacy, s.original = list, contents
+    M.checkReplaced(st, contents)
     return M.next(st, s, M.migrateSlice)
   end
   s.list = list or {}
   M.next(st, s, M.listFolders)
 end
 
+-- The migration writes pins.json.v1. One that is there already is of a migration
+-- that was stopped; with other bytes it is kept in recovered/ first.
+function M.checkReplaced(st, contents)
+  if st.unlisted or st:isMissing(st.LEGACY_COPY) then
+    return
+  end
+  if st.deps.nc.readFile(st:path(st.LEGACY_COPY)) ~= contents then
+    st:expectUnlisted(true)
+  end
+end
+
+-- Moves the files without a record to recovered/, a slice per callback, then runs
+-- `stage`. After a failure the load goes on, and st:write refuses every save.
+function M.keepUnlisted(st, s, stage)
+  M.next(st, s, function()
+    local outcome = st:keepUnlisted(s.list)
+    if outcome == "listed" or outcome == "moved" then
+      return M.keepUnlisted(st, s, stage)
+    end
+    M.next(st, s, stage)
+  end)
+end
+
 -- A damaged pins.json is never renamed away: its bytes are copied to
 -- pins.json.corrupt-<ms> and pins.json stays until a save replaces it. While
 -- the copy cannot be written, saves are held back (pendingBackups).
 function M.quarantine(st, contents)
-  st.skipOrphans, st.unlisted = true, true
+  st.skipOrphans = true
+  st:expectUnlisted()
   st:fail("notify.store_corrupt")
   st:backup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents)
 end
@@ -113,7 +141,10 @@ function M.migrateSlice(st, s)
     local old = s.legacy[i]
     s.list[i] = old.kind == "text" and M.migrateText(st, s, old) or old
   end
-  M.next(st, s, #s.list < #s.legacy and M.migrateSlice or M.commitMigration)
+  if #s.list < #s.legacy then
+    return M.next(st, s, M.migrateSlice)
+  end
+  M.keepUnlisted(st, s, M.commitMigration)
 end
 
 function M.migrateText(st, s, old)
@@ -129,8 +160,8 @@ end
 -- saved by a later change, but only behind a pins.json.v1, which holds the
 -- texts that have no file.
 function M.commitMigration(st, s)
-  local copied = st:backup(st.LEGACY_COPY, s.original)
-  if s.holdTexts or not copied or not st:write(s.list) then
+  st:queueBackup(st.LEGACY_COPY, s.original)
+  if st.unlisted or not st:flushBackups() or s.holdTexts or not st:write(s.list) then
     s.keepIndex, s.holdTexts = true, true
     st:fail("notify.save_failed")
   end
@@ -138,15 +169,24 @@ function M.commitMigration(st, s)
   M.next(st, s, M.listFolders)
 end
 
+-- One folder per callback.
+function M.listFolders(st, s)
+  local pins = st.deps.pins
+  local dirs = { pins.TEXTS_DIR, pins.IMAGES_DIR, pins.TRASH_DIR }
+  s.names = {}
+  local function list(at)
+    s.names[dirs[at]] = st:listSet(dirs[at])
+    M.next(st, s, at == #dirs and M.undoStaged or function()
+      list(at + 1)
+    end)
+  end
+  list(1)
+end
+
 -- A listed pin whose file is in trash/ is a delete that never reached its
 -- commit point: the file goes back.
-function M.listFolders(st, s)
-  local nc, pins = st.deps.nc, st.deps.pins
-  local names = {}
-  for _, dir in ipairs({ pins.TEXTS_DIR, pins.IMAGES_DIR, pins.TRASH_DIR }) do
-    names[dir] = st:listSet(dir)
-  end
-  s.names = names
+function M.undoStaged(st, s)
+  local nc, pins, names = st.deps.nc, st.deps.pins, s.names
   for _, pin in ipairs(s.list) do
     local file = pins.payload(pin)
     if names.trash ~= nil and names.trash[file.name] then
@@ -234,7 +274,7 @@ function M.adoptOrphans(st, s)
   local names = s.names.texts
   M.putBackRemembered(st, s)
   if names == nil then
-    return M.next(st, s, M.settle)
+    return M.keepUnlisted(st, s, M.settle)
   end
   s.orphans = st.deps.pins.orphanTexts(s.list, st:sorted(names))
   s.adopted = {}
@@ -263,7 +303,7 @@ function M.adoptNext(st, s, at)
   local id, pins = s.orphans[at], st.deps.pins
   if id == nil then
     s.list = table.move(s.list, 1, #s.list, #s.adopted + 1, s.adopted)
-    return M.next(st, s, M.settle)
+    return M.keepUnlisted(st, s, M.settle)
   end
   st:read(s.ctx, pins.payload({ id = id, kind = "text" }).rel, function(text, err)
     local verdict = text == nil and tostring(err) or st.deps.clip.acceptText(text)

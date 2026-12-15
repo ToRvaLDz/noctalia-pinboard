@@ -26,8 +26,11 @@ local M = {}
 M.__index = M
 
 M.INDEX = "pins.json"
-local RECOVERED_DIR = "recovered"
 M.LEGACY_COPY = "pins.json.v1"
+local RECOVERED_DIR = "recovered"
+-- Files moved to recovered/ per callback, and how many of them the log names.
+local RECOVER_SLICE = 50
+local LOGGED_IDS = 3
 
 function M.new(deps)
   return setmetatable({
@@ -39,7 +42,7 @@ function M.new(deps)
     trashed = {}, -- id -> { pin } of deletes that can still be restored
     skipOrphans = false, -- the index was damaged or missing: nothing is purged
     pendingBackups = {}, -- { name, bytes } of the backup copies that failed to write
-    unlisted = false, -- files may have lost their record: the next save keeps them first
+    unlisted = false, -- or the state of keepUnlisted: files may have lost their record
     blocked = false, -- pins.json could not be read: never overwrite it
     loaded = false, -- a load completed: until then saves are refused
   }, M)
@@ -87,10 +90,14 @@ function M:flushBackups()
 end
 
 function M:backup(name, bytes)
+  self:queueBackup(name, bytes)
+  return self:flushBackups()
+end
+
+function M:queueBackup(name, bytes)
   local all = table.clone(self.pendingBackups)
   table.insert(all, { name = name, bytes = bytes })
   self.pendingBackups = all
-  return self:flushBackups()
 end
 
 -- Saves are refused until a load has completed: an unfinished load leaves the
@@ -105,7 +112,8 @@ end
 
 -- The save without the loaded gate, for the load itself.
 function M:write(list)
-  if self.blocked or not self:flushBackups() or not self:keepUnlisted(list) then
+  -- the copy of pins.json.v1 first: a backup may be about to replace that file
+  if self.blocked or not self:unlistedKept(list) or not self:flushBackups() then
     return false
   end
   local bytes = self.deps.nc.json.encode(self.deps.pins.encode(list))
@@ -115,39 +123,113 @@ end
 -- After pins.json was damaged or gone, an image without a record is maybe a
 -- Fissato, and so is a file in trash/ that no delete of this process put there.
 -- A new pins.json would look healthy, and the next start would delete them, so
--- they move to recovered/ before it is written; when one cannot, nothing is
--- saved. Until that save pins.json still is as it was, so a crash repeats this.
--- (An orphan in texts/ is adopted or left alone, never deleted.)
+-- they move to recovered/ before it is written. Until that save pins.json still
+-- is as it was, so a crash repeats this. (An orphan in texts/ is adopted or left
+-- alone, never deleted.)
+-- onlyLegacy: the index is fine and only pins.json.v1 is about to be replaced.
+function M:expectUnlisted(onlyLegacy)
+  local pins = self.deps.pins
+  self.unlisted = {
+    dirs = onlyLegacy and {} or { pins.IMAGES_DIR, pins.TRASH_DIR }, -- still to list
+    files = {}, -- still to move, as { id, name, rel }
+    prepared = false,
+    onlyLegacy = onlyLegacy,
+    count = 0,
+    ids = {}, -- the first few moved, for the log
+  }
+end
+
+-- One step of those moves, small enough for a callback: "listed" or "moved" when
+-- there is more to do, "done", or "failed". The load runs them to the end; what
+-- failed there is tried again at every save, from the listing on, and nothing is
+-- saved before it is done.
 function M:keepUnlisted(list)
-  if not self.unlisted then
-    return true
+  local work = self.unlisted
+  if not work then
+    return "done"
   end
-  if not self:keepLegacyCopy() then
+  local outcome
+  if #work.dirs > 0 then
+    outcome = self:listUnlisted(work, list) and "listed"
+  elseif not work.prepared then
+    outcome = self:prepareRecovery(work) and "listed"
+  else
+    outcome = self:moveUnlisted(work)
+  end
+  if not outcome then
+    self:expectUnlisted(work.onlyLegacy)
+    self.unlisted.count, self.unlisted.ids = work.count, work.ids
+    return "failed"
+  end
+  return outcome
+end
+
+-- The same for a save: one slice of moves, and true when that was the last.
+function M:unlistedKept(list)
+  local outcome
+  repeat
+    outcome = self:keepUnlisted(list)
+  until outcome ~= "listed"
+  return outcome == "done"
+end
+
+-- The files of one folder with no pin in `list` and no Undo in memory.
+function M:listUnlisted(work, list)
+  local pins = self.deps.pins
+  local dir = table.remove(work.dirs, 1)
+  local names = self:listSet(dir)
+  if names == nil then
     return false
   end
-  local pins = self.deps.pins
-  local listed, undoable = {}, {}
+  local listed = {}
   for _, pin in ipairs(list) do
     listed[pins.payload(pin).name] = true
   end
-  for id in pairs(self.trashIds) do
-    undoable[id] = true
+  for _, name in ipairs(self:sorted(names)) do
+    local id = name:match("^[^.]+") -- none: a .incoming-* file of a pin
+    local undoable = id ~= nil and dir == pins.TRASH_DIR and self.trashIds[id]
+    if id ~= nil and not listed[name] and not undoable and name:sub(1, 5) ~= "note-" then
+      table.insert(work.files, { id = id, name = name, rel = dir .. "/" .. name })
+    end
   end
-  for _, dir in ipairs({ pins.IMAGES_DIR, pins.TRASH_DIR }) do
-    local names = self:listSet(dir)
-    if names == nil then
+  return true
+end
+
+-- What comes before the first move: the folder and the copy of pins.json.v1.
+function M:prepareRecovery(work)
+  local hasLegacy = not self:isMissing(M.LEGACY_COPY)
+  if hasLegacy or #work.files > 0 then
+    local ok, err = self.deps.nc.mkdirAll(self:path(RECOVERED_DIR))
+    if not ok then
+      self.deps.log("mkdir failed: " .. tostring(err))
       return false
     end
-    for _, name in ipairs(self:sorted(names)) do
-      local id = name:match("^[^.]+") -- none: a .incoming-* file of a pin
-      local skip = id == nil or listed[name] or name:sub(1, 5) == "note-" or (dir == pins.TRASH_DIR and undoable[id])
-      if not skip and not self:recover(dir .. "/" .. name, name) then
-        return false
-      end
+  end
+  work.prepared = not hasLegacy or self:keepLegacyCopy()
+  return work.prepared
+end
+
+function M:moveUnlisted(work)
+  for i = 1, math.min(#work.files, RECOVER_SLICE) do
+    local file = work.files[i]
+    if not self:move(file.rel, RECOVERED_DIR .. "/" .. file.name, "recovery") then
+      return nil
+    end
+    work.count += 1
+    if #work.ids < LOGGED_IDS then
+      table.insert(work.ids, self.deps.pins.isValidId(file.id) and file.id or "not an id")
     end
   end
+  work.files = table.move(work.files, RECOVER_SLICE + 1, #work.files, 1, {})
+  if #work.files > 0 then
+    return "moved"
+  end
+  if work.count > 0 then
+    local ids = table.concat(work.ids, ", ") .. (work.count > #work.ids and ", ..." or "")
+    self.deps.log(work.count .. " files without a record kept in " .. RECOVERED_DIR .. "/: " .. ids)
+  end
   self.unlisted = false
-  return true
+  return "done"
 end
 
 -- pins.json.v1 goes away at the first clean start that finds the listed texts
@@ -156,13 +238,9 @@ end
 -- an earlier copy with other bytes.
 function M:keepLegacyCopy()
   local nc = self.deps.nc
-  if self:isMissing(M.LEGACY_COPY) then
-    return true
-  end
-  local bytes = nc.readFile(self:path(M.LEGACY_COPY))
-  local ok = bytes ~= nil and nc.mkdirAll(self:path(RECOVERED_DIR))
-  if not ok then
-    self.deps.log("pins.json.v1 cannot be copied to " .. RECOVERED_DIR .. "/")
+  local bytes, err = nc.readFile(self:path(M.LEGACY_COPY))
+  if bytes == nil then
+    self.deps.log("pins.json.v1 cannot be copied: " .. tostring(err))
     return false
   end
   local base = RECOVERED_DIR .. "/" .. M.LEGACY_COPY
@@ -176,18 +254,6 @@ function M:keepLegacyCopy()
     rel = base .. "-" .. n
   end
   return self:writeAtomic(rel, bytes)
-end
-
-function M:recover(rel, name)
-  local ok, err = self.deps.nc.mkdirAll(self:path(RECOVERED_DIR))
-  if not ok then
-    self.deps.log("mkdir failed: " .. tostring(err))
-    return false
-  end
-  local id = name:match("^[^.]+")
-  local known = self.deps.pins.isValidId(id) and id or "a file"
-  self.deps.log("no record for " .. known .. ": kept in " .. RECOVERED_DIR .. "/")
-  return self:move(rel, RECOVERED_DIR .. "/" .. name, "recovery")
 end
 
 function M:commit(list)

@@ -305,6 +305,92 @@ for how, damage in pairs(DAMAGE) do
   end)
 end
 
+-- `count` images without a record beside one listed text, pins.json damaged.
+-- seen: the moves to recovered/ in each callback, the mkdirs of it, and how many
+-- files had moved at the first write of pins.json.
+local function manyUnlisted(count)
+  local nc = F.current({ F.text(A, "a") })
+  for i = 1, count do
+    nc.fs[string.format("%s/images/19b1bebe%03x-%08x.png", D, i, i)] = "png"
+  end
+  nc.fs[INDEX] = "{"
+  local seen = { worst = 0, moved = 0, mkdirs = 0, atSave = nil }
+  local now = 0
+  local later, rename, mkdir, write = nc.later, nc.renameFile, nc.mkdirAll, nc.writeFile
+  nc.later = function(fn)
+    later(function()
+      now = 0
+      fn()
+    end)
+  end
+  nc.renameFile = function(from, to)
+    local ok, err = rename(from, to)
+    if ok and to:find("/recovered/", 1, true) then
+      now += 1
+      seen.moved += 1
+      seen.worst = math.max(seen.worst, now)
+    end
+    return ok, err
+  end
+  nc.mkdirAll = function(path)
+    seen.mkdirs += path:find("recovered", 1, true) and 1 or 0
+    return mkdir(path)
+  end
+  nc.writeFile = function(path, bytes)
+    if path == INDEX .. ".tmp" then
+      seen.atSave = seen.atSave or seen.moved
+    end
+    return write(path, bytes)
+  end
+  return nc, seen
+end
+
+T.test("many files without a record move 50 per callback, all of them before the first save", function()
+  local nc, seen = manyUnlisted(120)
+  local p = F.start(nc)
+  T.eq({ seen.moved, seen.worst, seen.mkdirs, #nc.names(D .. "/images") }, { 120, 50, 1, 0 })
+  F.create(p, C, "new")
+  T.eq({ seen.atSave, F.storedIds(nc) }, { 120, { C, A } })
+  local lines = {}
+  for _, line in ipairs(nc.logs) do
+    if line:find("recovered", 1, true) then
+      table.insert(lines, line)
+    end
+  end
+  T.eq(lines, {
+    "120 files without a record kept in recovered/: 19b1bebe001-00000001, 19b1bebe002-00000002, 19b1bebe003-00000003, ...",
+  })
+end)
+
+T.test("a load stopped half way through the moves is finished by the next one", function()
+  for _, k in ipairs({ 10, 55, 110 }) do
+    local nc = manyUnlisted(120)
+    nc.crashAfter(k)
+    T.eq(#F.start(nc).failed, 1)
+    nc = F.disk(nc)
+    F.create(F.start(nc), C, "new")
+    T.eq({ #nc.names(D .. "/recovered"), F.storedIds(nc) }, { 120, { C, A } }, "stopped at " .. k)
+  end
+end)
+
+T.test("moves that failed at the load are tried 50 at a time at every save, which waits for the last", function()
+  local nc, seen = manyUnlisted(120)
+  nc.failOn("rename", "recovered/", 60)
+  local p = F.start(nc)
+  T.eq(seen.moved, 60)
+  nc.clearFailures()
+  F.create(p, C, "new")
+  T.eq({ seen.moved, seen.worst, nc.fs[INDEX], F.ids(p.st.list) }, { 110, 50, "{", { A } })
+  F.create(p, C, "new")
+  T.eq({ seen.atSave, F.storedIds(nc) }, { 120, { C, A } })
+end)
+
+T.test("a store without left-over files makes no recovered/", function()
+  local nc = F.disk()
+  F.create(F.start(nc), A, "a")
+  T.eq({ nc.dirs[D .. "/recovered"], F.storedIds(nc) }, { nil, { A } })
+end)
+
 T.test("a migration that drops a bad image record keeps its image", function()
   local bad = F.image(E)
   bad.sha256 = "bad"
@@ -448,6 +534,17 @@ T.test("a record that is bad while the store still is version 1 keeps the origin
   F.start(nc)
   F.start(nc)
   T.eq({ nc.fs[D .. "/pins.json.corrupt-1765700000000"], F.storedIds(nc) }, { bytes, { C, A } })
+end)
+
+T.test("a migration does not replace a pins.json.v1 that holds other texts", function()
+  local nc = F.legacy({ F.text(A, "alpha") })
+  nc.fs[V1] = "an earlier store"
+  nc.failOn("write", "recovered/")
+  F.create(F.start(nc), C, "charlie")
+  T.eq({ nc.fs[V1], nc.json.decode(nc.fs[INDEX]).version }, { "an earlier store", 1 })
+  nc.clearFailures()
+  F.create(F.start(nc), C, "charlie")
+  T.eq({ nc.fs[V1_KEPT], F.storedIds(nc) }, { "an earlier store", { C, A } })
 end)
 
 T.test("a Fissato deleted on purpose after a healthy migration leaves nothing on disk", function()

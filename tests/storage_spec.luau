@@ -333,7 +333,7 @@ T.test("a fully corrupt store is copied, kept in place and loaded empty", functi
   T.eq(nc.fs[D .. "/pins.json"], "{")
   T.eq({ st.list, st.skipOrphans }, { {}, true })
   T.eq(nc.notes[1].key, "notify.store_corrupt")
-  T.truthy(nc.fs[D .. "/images/orphan.png"])
+  T.truthy(nc.fs[D .. "/recovered/orphan.png"])
   T.truthy(st:commit({ text(A, "x") }))
   T.eq(ids(stored(nc)), { A })
 end)
@@ -930,12 +930,12 @@ T.test("a rollback whose rename back fails keeps the id and recovers at the next
   T.eq({ ids(again.list), nc.names(D .. "/images"), trashNames(nc) }, { { B }, { B .. ".png" }, {} })
 end)
 
-T.test("a damaged load purges nothing from trash/", function()
+T.test("a damaged load deletes nothing of trash/: it goes to recovered/", function()
   local nc, st = setup("{")
   put(nc, "trash/" .. B .. ".png", "img")
   put(nc, "trash/" .. A .. ".txt", "a")
   runLoad(st, nc)
-  T.eq(trashNames(nc), { A .. ".txt", B .. ".png" })
+  T.eq({ trashNames(nc), nc.names(D .. "/recovered") }, { {}, { A .. ".txt", B .. ".png" } })
   T.eq(st.list, {}, "a payload in trash/ is never adopted")
 end)
 
