@@ -44,7 +44,13 @@ local function agree(p, label)
   end
   T.eq(F.ids(p.st.list), F.storedIds(nc), label .. ": memory and index")
   T.eq(set(nc.names(D .. "/texts")), files, label .. ": texts/")
-  T.eq(set(nc.names(D .. "/images")), images, label .. ": images/")
+  local there = set(nc.names(D .. "/images"))
+  for name in pairs(there) do
+    if p.loads > 1 and not images[name] then
+      there[name] = nil -- a reload deletes no image, the next start does
+    end
+  end
+  T.eq(there, images, label .. ": images/")
   T.eq({ nc.fs[D .. "/pins.json.tmp"], nc.fs[V1 .. ".tmp"] }, { nil, nil }, label .. ": tmp files")
 end
 
@@ -229,6 +235,41 @@ T.test("a move stopped at every step gives the old or the new order", function()
     T.eq(stored, stored[1] == C and F.ids(moved) or IDS, label)
     T.eq(F.texts(p.nc), BODIES, label)
   end)
+end)
+
+T.test("a load and a save after the index was lost, stopped at every step: the image stays", function()
+  local cut = F.current(LIST)
+  cut.fs[D .. "/pins.json"] = cut.fs[D .. "/pins.json"]:sub(1, -5)
+  local missing = F.current(LIST)
+  missing.fs[D .. "/pins.json"] = nil
+  local oldCut = F.legacy(LIST)
+  oldCut.fs[D .. "/pins.json"] = (oldCut.fs[D .. "/pins.json"]:gsub('"sha256":"ab', '"sha256":"xx'))
+  for name, from in pairs({ cut = cut, missing = missing, legacy = oldCut }) do
+    for _, survives in ipairs({ false, true }) do
+      local stops = eachCrash(function(k)
+        local nc = F.disk(from)
+        nc.crashAfter(k)
+        local p = F.start(nc)
+        p.survives = survives
+        if #p.failed == 0 then
+          F.create(p, NEW, "fresh")
+        end
+        local stopped = #p.failed > 0
+        for start = 1, 3 do
+          nc = F.disk(nc)
+          F.start(nc)
+          local label = name .. ", stopped at " .. k .. ", start " .. start
+          local file = E .. ".png"
+          T.truthy(nc.fs[D .. "/images/" .. file] == "png" or nc.fs[D .. "/recovered/" .. file] == "png", label)
+          for id, body in pairs(BODIES) do
+            T.eq(F.texts(nc)[id], body, label)
+          end
+        end
+        return stopped
+      end)
+      T.truthy(stops >= 8)
+    end
+  end
 end)
 
 -- Sequences ----------------------------------------------------------------------

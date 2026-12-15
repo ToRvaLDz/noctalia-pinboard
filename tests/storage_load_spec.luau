@@ -210,11 +210,11 @@ T.test("a file in texts/ that is not named by an id is neither adopted nor remov
   T.eq(nc.fs[D .. "/texts/notes.txt"], "mine")
 end)
 
-T.test("without a pins.json the texts are adopted, and images are left alone", function()
+T.test("without a pins.json the texts are adopted, and images are kept", function()
   local nc = F.current({ F.text(A, "a"), F.text(B, "b"), F.image(C) })
   nc.fs[INDEX] = nil
   F.start(nc)
-  T.eq({ F.storedIds(nc), nc.fs[D .. "/images/" .. C .. ".png"] }, { { B, A }, "png" })
+  T.eq({ F.storedIds(nc), nc.fs[D .. "/recovered/" .. C .. ".png"] }, { { B, A }, "png" })
 end)
 
 T.test("a damaged index: the texts are adopted in memory, pins.json is replaced by the next change only", function()
@@ -233,6 +233,104 @@ T.test("a record that is damaged comes back from its file", function()
   nc.fs[INDEX] = nc.json.encode(data)
   F.start(nc)
   T.eq({ F.storedIds(nc), F.texts(nc) }, { { B, A }, { [A] = "a", [B] = "b" } })
+end)
+
+-- Files the index does not list any more ---------------------------------------------
+
+local IMG = D .. "/images/" .. E .. ".png"
+local KEPT = D .. "/recovered/" .. E .. ".png"
+
+-- Ways to lose the record of the image E: pins.json gone, cut, or one bad record.
+local DAMAGE = {
+  missing = function(nc)
+    nc.fs[INDEX] = nil
+  end,
+  cut = function(nc)
+    nc.fs[INDEX] = nc.fs[INDEX]:sub(1, -5)
+  end,
+  ["one record"] = function(nc)
+    local data = nc.json.decode(nc.fs[INDEX])
+    data.pins[2].sha256 = "bad"
+    nc.fs[INDEX] = nc.json.encode(data)
+  end,
+}
+
+for how, damage in pairs(DAMAGE) do
+  T.test("an image whose record was lost (" .. how .. ") outlives every later load and save", function()
+    local nc = F.current({ F.text(A, "a"), F.image(E) })
+    damage(nc)
+    local p = F.start(nc)
+    local function kept(when)
+      T.truthy(nc.fs[IMG] == "png" or nc.fs[KEPT] == "png", when)
+    end
+    kept("the load")
+    p.reload()
+    kept("a reload")
+    F.create(p, C, "new")
+    kept("a save")
+    p.reload()
+    kept("a reload after the save")
+    F.start(nc)
+    F.start(nc)
+    kept("two starts")
+    T.eq({ F.storedIds(nc), nc.fs[IMG], nc.fs[KEPT] }, { { C, A }, nil, "png" })
+    T.truthy(logged(nc, E))
+  end)
+
+  T.test("an image in trash/ when the index was lost (" .. how .. ") is kept too, a later delete is not", function()
+    local nc = F.current({ F.text(A, "a"), F.image(E) })
+    nc.fs[D .. "/trash/" .. E .. ".png"], nc.fs[IMG] = "png", nil -- its delete never reached the index
+    damage(nc)
+    local p = F.start(nc)
+    F.delete(p, A)
+    T.eq(nc.names(D .. "/trash")[1], A .. ".txt", "the Undo still has its file")
+    F.start(nc)
+    T.eq({ F.storedIds(nc), nc.fs[KEPT], nc.names(D .. "/trash") }, { {}, "png", {} })
+    T.eq(nc.names(D .. "/recovered"), { E .. ".png" })
+  end)
+
+  T.test("no save happens before the images without a record are safe (" .. how .. ")", function()
+    for _, failure in ipairs({ { "rename", "recovered/" }, { "mkdir", "recovered" }, { "list", "images" }, { "list", "trash" } }) do
+      local nc = F.current({ F.text(A, "a"), F.image(E) })
+      damage(nc)
+      nc.failOn(failure[1], failure[2])
+      local p = F.start(nc)
+      local before = nc.fs[INDEX]
+      F.create(p, C, "new")
+      T.eq({ nc.fs[INDEX], nc.fs[IMG] or nc.fs[KEPT], nc.notes[#nc.notes].key }, { before, "png", "notify.save_failed" })
+      nc.clearFailures()
+      F.create(p, C, "new")
+      T.eq({ F.storedIds(nc)[1], nc.fs[KEPT] }, { C, "png" })
+    end
+  end)
+end
+
+T.test("a migration that drops a bad image record keeps its image", function()
+  local bad = F.image(E)
+  bad.sha256 = "bad"
+  local nc = F.legacy({ F.text(A, "a"), bad })
+  F.start(nc)
+  F.start(nc)
+  T.eq({ F.storedIds(nc), nc.fs[KEPT] }, { { A }, "png" })
+end)
+
+T.test("a reload never deletes an image, a start with a healthy index cleans the left-over ones", function()
+  local nc = F.current({ F.text(A, "a") })
+  local p = F.start(nc)
+  nc.fs[IMG], nc.fs[D .. "/images/.incoming-x"] = "png", "half"
+  p.reload()
+  T.eq(nc.fs[IMG], "png")
+  F.start(nc)
+  T.eq({ nc.names(D .. "/images"), nc.dirs[D .. "/recovered"] }, { {}, nil })
+end)
+
+T.test("a first start and a first pin create nothing needless", function()
+  local nc = F.disk()
+  local p = F.start(nc)
+  T.eq({ nc.fs, nc.notes }, { {}, {} })
+  nc.fs[D .. "/images/.incoming-x"] = "a pin in progress"
+  F.create(p, A, "a")
+  T.eq({ F.storedIds(nc), nc.dirs[D .. "/recovered"], nc.fs[D .. "/images/.incoming-x"] }, { { A }, nil, "a pin in progress" })
 end)
 
 -- Lost files and clean up ----------------------------------------------------------

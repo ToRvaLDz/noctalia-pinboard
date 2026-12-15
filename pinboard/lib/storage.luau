@@ -4,6 +4,8 @@
 --   texts/<id>.txt    the exact bytes of a text, never changed once written
 --   images/<id>.<ext> an image
 --   trash/<name>      the file of a deleted pin, kept for the Undo
+--   recovered/<name>  files that had no record after pins.json was damaged or
+--                     gone (see keepUnlisted): never read, never deleted
 --   pins.json.v1      the version 1 store as it was, until a later start has
 --                     compared the texts taken from it (see lib/storage_load.luau)
 -- The atomic replace of pins.json is the commit point of every change: a create
@@ -24,6 +26,7 @@ local M = {}
 M.__index = M
 
 M.INDEX = "pins.json"
+local RECOVERED_DIR = "recovered"
 M.LEGACY_COPY = "pins.json.v1"
 M.REFUSED = "readFileAsync refused"
 
@@ -37,6 +40,7 @@ function M.new(deps)
     trashed = {}, -- id -> { pin } of deletes that can still be restored
     skipOrphans = false, -- the index was damaged or missing: nothing is purged
     pendingBackups = {}, -- { name, bytes } of the backup copies that failed to write
+    unlisted = false, -- files may have lost their record: the next save keeps them first
     blocked = false, -- pins.json could not be read: never overwrite it
     loaded = false, -- a load completed: until then saves are refused
   }, M)
@@ -102,11 +106,58 @@ end
 
 -- The save without the loaded gate, for the load itself.
 function M:write(list)
-  if self.blocked or not self:flushBackups() then
+  if self.blocked or not self:flushBackups() or not self:keepUnlisted(list) then
     return false
   end
   local bytes = self.deps.nc.json.encode(self.deps.pins.encode(list))
   return bytes ~= nil and self:writeAtomic(M.INDEX, bytes)
+end
+
+-- After pins.json was damaged or gone, an image without a record is maybe a
+-- Fissato, and so is a file in trash/ that no delete of this process put there.
+-- A new pins.json would look healthy, and the next start would delete them, so
+-- they move to recovered/ before it is written; when one cannot, nothing is
+-- saved. Until that save pins.json still is as it was, so a crash repeats this.
+-- (An orphan in texts/ is adopted or left alone, never deleted.)
+function M:keepUnlisted(list)
+  if not self.unlisted then
+    return true
+  end
+  local pins = self.deps.pins
+  local listed, undoable = {}, {}
+  for _, pin in ipairs(list) do
+    listed[pins.payload(pin).name] = true
+  end
+  for id in pairs(self.trashIds) do
+    undoable[id] = true
+  end
+  for _, dir in ipairs({ pins.IMAGES_DIR, pins.TRASH_DIR }) do
+    local names = self:listSet(dir)
+    if names == nil then
+      return false
+    end
+    for _, name in ipairs(self:sorted(names)) do
+      local id = name:match("^[^.]+") -- none: a .incoming-* file of a pin
+      local skip = id == nil or listed[name] or name:sub(1, 5) == "note-" or (dir == pins.TRASH_DIR and undoable[id])
+      if not skip and not self:recover(dir .. "/" .. name, name) then
+        return false
+      end
+    end
+  end
+  self.unlisted = false
+  return true
+end
+
+function M:recover(rel, name)
+  local ok, err = self.deps.nc.mkdirAll(self:path(RECOVERED_DIR))
+  if not ok then
+    self.deps.log("mkdir failed: " .. tostring(err))
+    return false
+  end
+  local id = name:match("^[^.]+")
+  local known = self.deps.pins.isValidId(id) and id or "a file"
+  self.deps.log("no record for " .. known .. ": kept in " .. RECOVERED_DIR .. "/")
+  return self:move(rel, RECOVERED_DIR .. "/" .. name, "recovery")
 end
 
 function M:commit(list)

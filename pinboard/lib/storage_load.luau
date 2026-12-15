@@ -26,14 +26,14 @@ local INDEX_TAIL = '"version":2}'
 local MIGRATE_SLICE = 50
 
 function M.begin(st, s)
-  st.loaded, st.blocked, st.skipOrphans = false, false, false
+  st.loaded, st.blocked, st.skipOrphans, st.unlisted = false, false, false, false
   st.pendingBackups = {}
   s.list, s.held, s.changed = {}, {}, false
   if not M.ensureDirs(st) then
     return M.unreadable(st, s, "data dir")
   end
   if not st.deps.nc.fileExists(st:path(st.INDEX)) then
-    st.skipOrphans = true
+    st.skipOrphans, st.unlisted = true, true
     return M.next(st, s, M.listFolders)
   end
   st:read(s.ctx, st.INDEX, function(contents, err)
@@ -100,7 +100,7 @@ end
 -- pins.json.corrupt-<ms> and pins.json stays until a save replaces it. While
 -- the copy cannot be written, saves are held back (pendingBackups).
 function M.quarantine(st, contents)
-  st.skipOrphans = true
+  st.skipOrphans, st.unlisted = true, true
   st:fail("notify.store_corrupt")
   st:backup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents)
 end
@@ -320,12 +320,12 @@ function M.dropLost(st, s)
   return lost
 end
 
--- Images without a pin and trash/ go only when the index was read cleanly: a
--- damaged one may have lost their pins. note-<id>.json belongs to the NoteCard
+-- Images without a pin and trash/ go only at a start that read the index cleanly:
+-- a damaged one may have lost their pins. note-<id>.json belongs to the NoteCard
 -- store, which purges its own.
 function M.cleanUp(st, s)
   local pins, names = st.deps.pins, s.names
-  if names.images ~= nil and not st.skipOrphans then
+  if s.purge and names.images ~= nil and not st.skipOrphans then
     for _, name in ipairs(pins.orphans(s.list, st:sorted(names.images))) do
       st:removeLogged(pins.IMAGES_DIR .. "/" .. name)
     end

@@ -354,7 +354,7 @@ T.test("a partly invalid store keeps a backup, saves the valid part and skips or
   T.eq(nc.fs[BACKUP], raw)
   T.eq(ids(stored(nc)), { A })
   T.eq({ ids(st.list), st.skipOrphans }, { { A }, true })
-  T.truthy(nc.fs[D .. "/images/" .. B .. ".png"])
+  T.eq({ nc.names(D .. "/images"), nc.fs[D .. "/recovered/" .. B .. ".png"] }, { {}, "rejected record image" })
 end)
 
 T.test("a partly invalid store whose save fails leaves pins.json byte-identical", function()
@@ -876,12 +876,12 @@ T.test("a damaged load purges nothing from trash/", function()
   T.eq(st.list, {}, "a payload in trash/ is never adopted")
 end)
 
-T.test("a partly invalid load purges nothing from trash/ either", function()
+T.test("a partly invalid load deletes nothing from trash/ either", function()
   local nc, st = setup()
   put(nc, "pins.json", partlyInvalid(nc))
   put(nc, "trash/" .. C .. ".png", "img")
   runLoad(st, nc)
-  T.eq(trashNames(nc), { C .. ".png" })
+  T.eq({ trashNames(nc), nc.fs[D .. "/recovered/" .. C .. ".png"] }, { {}, "img" })
 end)
 
 T.test("a repeated delete after a failed rollback keeps the id reserved", function()
