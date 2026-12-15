@@ -20,8 +20,9 @@ M.MAX_ROWS = 50
 M.DATE_PATTERN = "%-d %b"
 local DAY_PATTERN = "%Y-%m-%d"
 local ELLIPSIS = "…"
--- Both Unicode line breaks the host leaves in a preview (it folds only \n, \r, \t).
-local LINE_BREAKS = { "\u{2028}", "\u{2029}" }
+-- The line breaks the host leaves in a preview (it folds only \n, \r, \t): VT,
+-- FF, NEL (U+0085), U+2028 and U+2029, the ones view.flatPreview folds too.
+local LINE_BREAKS = { "\v", "\f", "\u{85}", "\u{2028}", "\u{2029}" }
 
 -- The first MAX_ROWS entries exactly as the API gave them (Bloccata entries
 -- stay on top because the API puts them there, never by a sort here).
@@ -113,12 +114,28 @@ local function trimBlanks(text)
   return text:sub(first, last)
 end
 
+-- Every `from` of `s` replaced by a space with plain finds only (no pattern
+-- runs per row; gsub would, even when nothing matches).
+local function spaceOut(s, from)
+  local at = s:find(from, 1, true)
+  if at == nil then
+    return s
+  end
+  local pieces, n, pos = {}, 0, 1
+  while at ~= nil do
+    n += 1
+    pieces[n] = s:sub(pos, at - 1)
+    pos = at + #from
+    at = s:find(from, pos, true)
+  end
+  pieces[n + 1] = s:sub(pos)
+  return table.concat(pieces, " ")
+end
+
 local function previewText(entry)
   local preview = entry.preview
   for _, mark in ipairs(LINE_BREAKS) do
-    if preview:find(mark, 1, true) ~= nil then
-      preview = preview:gsub(mark, " ")
-    end
+    preview = spaceOut(preview, mark)
   end
   local text = trimBlanks(preview)
   if entry.byteSize > #entry.preview then

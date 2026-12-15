@@ -220,6 +220,14 @@ T.test("rowModel turns U+2028 and U+2029 into a space", function()
   T.eq(history.rowModel(entry("e2", { preview = line, byteSize = #line }), FMT).text, "one two three four")
 end)
 
+T.test("rowModel turns VT, FF and NEL (U+0085) into a space like the other line breaks", function()
+  local line = "one\vtwo\fthree\u{85}four\u{2028}five"
+  T.eq(history.rowModel(entry("e1", { preview = line, byteSize = #line }), FMT).text, "one two three four five")
+  -- U+2005 ends in the byte 0x85 too, but it is not a break and stays as it is
+  local kept = "a\u{2005}b"
+  T.eq(history.rowModel(entry("e2", { preview = kept, byteSize = #kept }), FMT).text, kept)
+end)
+
 T.test("rowModel ends in an ellipsis only when the entry is longer than its preview", function()
   local preview = string.rep("a", 200)
   T.eq(history.rowModel(entry("e1", { preview = preview, byteSize = 200 }), FMT).text, preview)
