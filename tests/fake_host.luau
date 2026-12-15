@@ -341,6 +341,11 @@ function Runtime:rightClick(key)
   self.drv.rightClick(key)
 end
 
+-- The pointer enters (on) or leaves a node that has an onHover handler.
+function Runtime:hover(key, on)
+  self.drv.hover(key, on)
+end
+
 function Runtime:type(key, text)
   self.drv.type(key, text)
 end

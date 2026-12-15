@@ -176,6 +176,8 @@ end
 --   click       onClick()                     ui_tree_reconciler.cpp:1052-1058
 --                                             (drag source: 1641-1643)
 --   rightClick  onRightClick()                ui_tree_reconciler.cpp:2142-2144
+--   hover       onHover("true"|"false", key)  ui_tree_reconciler.cpp:1105-1124
+--               (declarative-ui.mdx: two strings, the state and the node's key)
 --   type        onChange(value)               ui_tree_reconciler.cpp:2443-2446
 --   drag        onDrop(payload, zone.value)   ui_tree_reconciler.cpp:1663-1665
 --               and the drop controller, accepted only when the zone lists the
@@ -227,6 +229,13 @@ function M.driver(rt)
     rt:post(function()
       cb()
     end, { pointer = true })
+  end
+
+  function drv.hover(key, on)
+    local cb = handler(node(key), "onHover", key)
+    rt:post(function()
+      cb(on and "true" or "false", key)
+    end)
   end
 
   function drv.type(key, text)
