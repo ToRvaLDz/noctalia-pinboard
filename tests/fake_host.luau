@@ -13,7 +13,8 @@
 -- rechecking the cited lines. Where the fake differs from the host on purpose
 -- the comment says so. What it does not model: real thread interleaving, the
 -- 64-event mailbox, coalescing of calls other than `update`, the 25 ms call
--- budget and the unhealthy state, the per-host cap on async file reads
+-- budget itself (h:opsPerCallback only groups the file calls per callback) and
+-- the unhealthy state, the per-host cap on async file reads
 -- (luau_host.cpp:75, 2900), and what a killed process left behind (a spec scripts
 -- that through the runner's effects).
 local FakeNc = require("./fake_nc")
@@ -133,6 +134,8 @@ function M.new(entries)
     runner = nil, -- function(cmd, fs, timeoutMs) -> result | false | "hold" | { hang = true }
     runs = {}, -- every runAsync call, started or refused
     fileOps = {}, -- ordered { op, path, to?, ok } of every mutating file call (R10)
+    opEvents = {}, -- parallel to fileOps: the number of the host callback each call ran in
+    eventNo = 0, -- the callback running now: one per mailbox event (script_runtime.cpp:717-760)
     notes = {}, -- every notification shown
     copies = {}, -- every successful copyToClipboard
     warnings = {},
@@ -218,6 +221,7 @@ function Runtime:_runOne()
   if ev.hostId ~= self.hostId then
     return
   end
+  self.h.eventNo += 1
   self.pointer = ev.pointer
   local ok, err = pcall(ev.fn)
   self.pointer = false
@@ -745,6 +749,31 @@ end
 
 function M:resetOps()
   self.fileOps = {}
+  self.opEvents = {}
+end
+
+-- How many mutating file calls of kind `op` (every kind when nil) each host
+-- callback made, in order, leaving out the callbacks that made none. The host
+-- gives every mailbox event its own 25 ms CPU budget (script_runtime.cpp:54,
+-- 639-646; luau_host.cpp:3500-3518, 4009-4015), so a spec that bounds this
+-- bounds the work one budget has to cover.
+function M:opsPerCallback(op)
+  local counts, order = {}, {}
+  for i, entry in ipairs(self.fileOps) do
+    if op == nil or entry.op == op then
+      local event = self.opEvents[i]
+      if counts[event] == nil then
+        counts[event] = 0
+        table.insert(order, event)
+      end
+      counts[event] += 1
+    end
+  end
+  local out = {}
+  for i, event in ipairs(order) do
+    out[i] = counts[event]
+  end
+  return out
 end
 
 function M:setConfig(key, value)
@@ -867,6 +896,7 @@ function M:_bindings(rt, hostId)
     local entry = { op = op, path = path, ok = ok == true }
     entry.to = to
     table.insert(h.fileOps, entry)
+    table.insert(h.opEvents, h.eventNo)
   end
   nc.readFile = function(path) -- luau_host.cpp:1329
     return h.nc.readFile(path)
