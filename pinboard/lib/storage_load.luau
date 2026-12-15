@@ -13,8 +13,9 @@
 -- `s` is the state of one load: ctx, cb, purge, list (the pins so far), names
 -- (folder -> set of file names, nil when it could not be listed), changed (the
 -- index must be saved), keepIndex (leave pins.json as it is), holdTexts (no
--- text may be dropped) and held (file name -> true: a listed pin whose file is
--- not in its place now but is safe in trash/ or in pins.json.v1).
+-- text may be dropped), corrupt (pins.json was damaged) and held (file name ->
+-- true: a listed pin whose file is not in its place now but is safe in trash/ or
+-- in pins.json.v1).
 -- st is the store. Reading, writing and the list in memory are its own.
 local M = {}
 
@@ -29,7 +30,7 @@ local MIGRATE_SLICE = 50
 
 function M.begin(st, s)
   st.loaded, st.blocked, st.skipOrphans, st.unlisted = false, false, false, false
-  st.pendingBackups, st.refused = {}, nil
+  st.pendingBackups, st.refused, st.recovered = {}, nil, false
   s.list, s.held, s.changed = {}, {}, false
   if not M.ensureDirs(st) then
     return M.unreadable(st, s, "data dir")
@@ -88,7 +89,7 @@ function M.openIndex(st, s, contents)
     list, invalid = pins.decode(data)
   end
   if list == nil or invalid > 0 then
-    M.quarantine(st, contents)
+    M.quarantine(st, s, contents)
     s.changed, s.keepIndex = list ~= nil, list == nil
   end
   if legacy and list ~= nil then
@@ -126,10 +127,10 @@ end
 -- A damaged pins.json is never renamed away: its bytes are copied to
 -- pins.json.corrupt-<ms> and pins.json stays until a save replaces it. While
 -- the copy cannot be written, saves are held back (pendingBackups).
-function M.quarantine(st, contents)
+function M.quarantine(st, s, contents)
   st.skipOrphans = true
+  s.corrupt = true
   st:expectUnlisted()
-  st:fail("notify.store_corrupt")
   st:backup(st.INDEX .. ".corrupt-" .. string.format("%d", st.deps.nowMs()), contents)
 end
 
@@ -329,12 +330,22 @@ function M.settle(st, s)
     st:fail("notify.save_failed")
   end
   M.swapMemory(st, s)
+  M.tellDamage(st, s)
   if lost then
     st:fail("notify.texts_missing")
   end
   M.next(st, s, function()
     s.cb()
   end)
+end
+
+-- One notification for the damage and for the files moved to recovered/.
+function M.tellDamage(st, s)
+  if st.recovered then
+    st:tellRecovered(s.corrupt and "notify.store_corrupt_recovered" or "notify.files_recovered")
+  elseif s.corrupt then
+    st:fail("notify.store_corrupt")
+  end
 end
 
 -- Drops the pins whose file is neither in its folder nor in trash/. Both

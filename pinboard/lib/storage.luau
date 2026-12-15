@@ -5,7 +5,8 @@
 --   images/<id>.<ext> an image
 --   trash/<name>      the file of a deleted pin, kept for the Undo
 --   recovered/<name>  files that had no record after pins.json was damaged or
---                     gone (see keepUnlisted): never read, never deleted
+--                     gone, and then also a copy of pins.json.v1 (see
+--                     keepUnlisted): never shown, never deleted
 --   pins.json.v1      the version 1 store as it was, until a later start has
 --                     compared the texts taken from it (see lib/storage_load.luau)
 -- The atomic replace of pins.json is the commit point of every change: a create
@@ -42,6 +43,7 @@ function M.new(deps)
     trashed = {}, -- id -> { pin } of deletes that can still be restored
     skipOrphans = false, -- the index was damaged or missing: nothing is purged
     pendingBackups = {}, -- { name, bytes } of the backup copies that failed to write
+    recovered = false, -- something went to recovered/ and the user was not told yet
     unlisted = false, -- or the state of keepUnlisted: files may have lost their record
     blocked = false, -- pins.json could not be read: never overwrite it
     loaded = false, -- a load completed: until then saves are refused
@@ -52,8 +54,8 @@ function M:path(rel)
   return self.dir .. "/" .. rel
 end
 
-function M:fail(key)
-  self.deps.notify(key, nil, true)
+function M:fail(key, subst)
+  self.deps.notify(key, subst, true)
 end
 
 -- Writing ------------------------------------------------------------------
@@ -113,7 +115,11 @@ end
 -- The save without the loaded gate, for the load itself.
 function M:write(list)
   -- the copy of pins.json.v1 first: a backup may be about to replace that file
-  if self.blocked or not self:unlistedKept(list) or not self:flushBackups() then
+  local ready = not self.blocked and self:unlistedKept(list)
+  if self.loaded and self.recovered then
+    self:tellRecovered("notify.files_recovered")
+  end
+  if not ready or not self:flushBackups() then
     return false
   end
   local bytes = self.deps.nc.json.encode(self.deps.pins.encode(list))
@@ -173,6 +179,11 @@ function M:unlistedKept(list)
   return outcome == "done"
 end
 
+function M:tellRecovered(key)
+  self.recovered = false
+  self:fail(key, { dir = self:path(RECOVERED_DIR) })
+end
+
 -- The files of one folder with no pin in `list` and no Undo in memory.
 function M:listUnlisted(work, list)
   local pins = self.deps.pins
@@ -225,6 +236,7 @@ function M:moveUnlisted(work)
     return "moved"
   end
   if work.count > 0 then
+    self.recovered = true
     local ids = table.concat(work.ids, ", ") .. (work.count > #work.ids and ", ..." or "")
     self.deps.log(work.count .. " files without a record kept in " .. RECOVERED_DIR .. "/: " .. ids)
   end
@@ -253,7 +265,9 @@ function M:keepLegacyCopy()
     n += 1
     rel = base .. "-" .. n
   end
-  return self:writeAtomic(rel, bytes)
+  local ok = self:writeAtomic(rel, bytes)
+  self.recovered = self.recovered or ok
+  return ok
 end
 
 function M:commit(list)

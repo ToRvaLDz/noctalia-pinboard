@@ -332,7 +332,7 @@ T.test("a fully corrupt store is copied, kept in place and loaded empty", functi
   T.eq(nc.fs[BACKUP], "{")
   T.eq(nc.fs[D .. "/pins.json"], "{")
   T.eq({ st.list, st.skipOrphans }, { {}, true })
-  T.eq(nc.notes[1].key, "notify.store_corrupt")
+  T.eq(nc.notes[1].key, "notify.store_corrupt_recovered")
   T.truthy(nc.fs[D .. "/recovered/orphan.png"])
   T.truthy(st:commit({ text(A, "x") }))
   T.eq(ids(stored(nc)), { A })

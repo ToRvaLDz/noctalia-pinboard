@@ -305,6 +305,43 @@ for how, damage in pairs(DAMAGE) do
   end)
 end
 
+T.test("one notification says where the files without a record went", function()
+  local dir = { dir = D .. "/recovered" }
+  local lost = { key = "notify.files_recovered", subst = dir, err = true }
+  local both = { key = "notify.store_corrupt_recovered", subst = dir, err = true }
+  for how, note in pairs({ missing = lost, cut = both, ["one record"] = both }) do
+    local nc = F.current({ F.text(A, "a"), F.image(E) })
+    DAMAGE[how](nc)
+    local p = F.start(nc)
+    F.create(p, C, "new")
+    F.start(nc)
+    T.eq(nc.notes, { note }, how)
+  end
+end)
+
+T.test("a damage that leaves no file without a record names no folder", function()
+  local nc = F.current({ F.text(A, "a") })
+  nc.fs[INDEX] = "{"
+  F.start(nc)
+  T.eq(F.keys(nc), { "notify.store_corrupt" })
+  nc = F.current({ F.text(A, "a") })
+  nc.fs[INDEX] = nil
+  F.start(nc)
+  T.eq(F.keys(nc), {})
+end)
+
+T.test("files that can move only at a later save are told then", function()
+  local nc = F.current({ F.text(A, "a"), F.image(E) })
+  nc.fs[INDEX] = "{"
+  nc.failOn("rename", "recovered/")
+  local p = F.start(nc)
+  T.eq(F.keys(nc), { "notify.store_corrupt" })
+  nc.clearFailures()
+  F.create(p, C, "new")
+  F.create(p, "19b1bebd904-0000000f", "newer")
+  T.eq(F.keys(nc), { "notify.store_corrupt", "notify.files_recovered" })
+end)
+
 -- `count` images without a record beside one listed text, pins.json damaged.
 -- seen: the moves to recovered/ in each callback, the mkdirs of it, and how many
 -- files had moved at the first write of pins.json.
@@ -474,6 +511,8 @@ for how, damage in pairs(LOST) do
     damage(nc)
     F.create(F.start(nc), E, "echo")
     T.eq(nc.fs[V1_KEPT], bytes)
+    T.eq(#nc.notes, 2, "one of the migration, one of the copy")
+    T.eq(nc.notes[2].subst, { dir = D .. "/recovered" })
     F.start(nc)
     F.start(nc)
     T.eq({ nc.fs[V1_KEPT], nc.fs[V1] }, { bytes, nil }, "the copy stays, pins.json.v1 goes")
