@@ -122,6 +122,9 @@ function M:keepUnlisted(list)
   if not self.unlisted then
     return true
   end
+  if not self:keepLegacyCopy() then
+    return false
+  end
   local pins = self.deps.pins
   local listed, undoable = {}, {}
   for _, pin in ipairs(list) do
@@ -145,6 +148,33 @@ function M:keepUnlisted(list)
   end
   self.unlisted = false
   return true
+end
+
+-- pins.json.v1 goes away at the first clean start that finds the listed texts
+-- equal, and after a damage the list may miss a text that only pins.json.v1 has
+-- (the migration could not write its file). So its bytes are copied too, beside
+-- an earlier copy with other bytes.
+function M:keepLegacyCopy()
+  local nc = self.deps.nc
+  if not nc.fileExists(self:path(M.LEGACY_COPY)) then
+    return true
+  end
+  local bytes = nc.readFile(self:path(M.LEGACY_COPY))
+  local ok = bytes ~= nil and nc.mkdirAll(self:path(RECOVERED_DIR))
+  if not ok then
+    self.deps.log("pins.json.v1 cannot be copied to " .. RECOVERED_DIR .. "/")
+    return false
+  end
+  local base = RECOVERED_DIR .. "/" .. M.LEGACY_COPY
+  local rel, n = base, 1
+  while nc.fileExists(self:path(rel)) do
+    if nc.readFile(self:path(rel)) == bytes then
+      return true
+    end
+    n += 1
+    rel = base .. "-" .. n
+  end
+  return self:writeAtomic(rel, bytes)
 end
 
 function M:recover(rel, name)

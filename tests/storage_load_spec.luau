@@ -314,6 +314,103 @@ T.test("a migration that drops a bad image record keeps its image", function()
   T.eq({ F.storedIds(nc), nc.fs[KEPT] }, { { A }, "png" })
 end)
 
+-- The texts of pins.json.v1 ---------------------------------------------------------
+
+local V1_KEPT = D .. "/recovered/pins.json.v1"
+
+local function badRecord(nc, id)
+  local data = nc.json.decode(nc.fs[INDEX])
+  for _, rec in ipairs(data.pins) do
+    if rec.id == id then
+      rec.created = "bad"
+    end
+  end
+  nc.fs[INDEX] = nc.json.encode(data)
+end
+
+-- A migration that could not write the text of B: only pins.json.v1 has it, and
+-- the pin after it makes pins.json version 2.
+local function halfMigrated()
+  local nc, bytes = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })
+  nc.failOn("write", "texts/" .. B)
+  local p = F.start(nc)
+  nc.clearFailures()
+  F.create(p, C, "charlie")
+  T.eq({ nc.json.decode(nc.fs[INDEX]).version, nc.fs[file(B)], nc.fs[V1] }, { 2, nil, bytes })
+  return nc, bytes
+end
+
+local LOST = {
+  missing = function(nc)
+    nc.fs[INDEX] = nil
+  end,
+  damaged = function(nc)
+    nc.fs[INDEX] = "{"
+  end,
+  ["only its record bad"] = function(nc)
+    badRecord(nc, B)
+  end,
+}
+
+for how, damage in pairs(LOST) do
+  T.test("a text that only pins.json.v1 has survives the loss of its record: " .. how, function()
+    local nc, bytes = halfMigrated()
+    damage(nc)
+    F.create(F.start(nc), E, "echo")
+    T.eq(nc.fs[V1_KEPT], bytes)
+    F.start(nc)
+    F.start(nc)
+    T.eq({ nc.fs[V1_KEPT], nc.fs[V1] }, { bytes, nil }, "the copy stays, pins.json.v1 goes")
+    T.eq(F.texts(nc), { [A] = "alpha", [C] = "charlie", [E] = "echo" })
+  end)
+
+  T.test("nothing is saved, and pins.json.v1 stays, until its copy is written: " .. how, function()
+    local nc, bytes = halfMigrated()
+    damage(nc)
+    local before = nc.fs[INDEX]
+    nc.failOn("write", "recovered/")
+    F.create(F.start(nc), E, "echo")
+    F.start(nc)
+    T.eq({ nc.fs[INDEX], nc.fs[V1], nc.notes[#nc.notes].key ~= nil }, { before, bytes, true })
+    nc.clearFailures()
+    F.create(F.start(nc), E, "echo")
+    T.eq({ nc.fs[V1_KEPT], F.storedIds(nc)[1] }, { bytes, E })
+  end)
+
+  T.test("a second copy of pins.json.v1 does not replace one with other bytes: " .. how, function()
+    local nc, bytes = halfMigrated()
+    nc.fs[V1_KEPT] = "an earlier one"
+    nc.fs[V1_KEPT .. "-2"] = "another one"
+    damage(nc)
+    F.create(F.start(nc), E, "echo")
+    T.eq({ nc.fs[V1_KEPT], nc.fs[V1_KEPT .. "-2"], nc.fs[V1_KEPT .. "-3"] }, { "an earlier one", "another one", bytes })
+    nc.fs[INDEX] = "{"
+    nc.fs[V1] = bytes
+    F.create(F.start(nc), "19b1bebd904-0000000f", "golf")
+    T.eq(nc.fs[V1_KEPT .. "-4"], nil, "the same bytes are kept once")
+  end)
+end
+
+T.test("a record that is bad while the store still is version 1 keeps the original bytes", function()
+  local nc = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })
+  badRecord(nc, B)
+  local bytes = nc.fs[INDEX]
+  F.create(F.start(nc), C, "charlie")
+  F.start(nc)
+  F.start(nc)
+  T.eq({ nc.fs[D .. "/pins.json.corrupt-1765700000000"], F.storedIds(nc) }, { bytes, { C, A } })
+end)
+
+T.test("a Fissato deleted on purpose after a healthy migration leaves nothing on disk", function()
+  local nc = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })
+  F.delete(F.start(nc), B)
+  F.start(nc)
+  for path, bytes in pairs(nc.fs) do
+    T.falsy(bytes:find("bravo", 1, true), path)
+  end
+  T.eq({ nc.fs[V1], nc.dirs[D .. "/recovered"] }, { nil, nil })
+end)
+
 T.test("a reload never deletes an image, a start with a healthy index cleans the left-over ones", function()
   local nc = F.current({ F.text(A, "a") })
   local p = F.start(nc)

@@ -272,6 +272,34 @@ T.test("a load and a save after the index was lost, stopped at every step: the i
   end
 end)
 
+T.test("a text only in pins.json.v1, its record lost, a load and a save stopped at every step: it stays on disk", function()
+  local from = F.legacy(LIST)
+  from.failOn("write", "texts/" .. C)
+  F.create(F.start(from), NEW, "fresh")
+  T.eq(F.texts(from)[C], nil)
+  from = F.disk(from) -- without the failure
+  from.fs[D .. "/pins.json"] = "{"
+  local stops = eachCrash(function(k)
+    local nc = F.disk(from)
+    nc.crashAfter(k)
+    local p = F.start(nc)
+    if #p.failed == 0 then
+      F.create(p, "19b1bebd905-0000000f", "after")
+    end
+    for start = 1, 3 do
+      nc = F.disk(nc)
+      F.start(nc)
+      local found = false
+      for _, bytes in pairs(nc.fs) do
+        found = found or bytes:find(BODIES[C], 1, true) ~= nil
+      end
+      T.truthy(found, "stopped at " .. k .. ", start " .. start)
+    end
+    return #p.failed > 0
+  end)
+  T.truthy(stops >= 8)
+end)
+
 -- Sequences ----------------------------------------------------------------------
 
 T.test("a delete after a migration, then a start stopped at every step: the id never comes back", function()
