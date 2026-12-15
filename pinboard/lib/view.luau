@@ -144,4 +144,39 @@ function M.paneRoot(ui, historyNode, tabsNode)
   return ui.row({ flexGrow = 1, gap = M.PANE_GAP }, children)
 end
 
+-- Columns of the NoteCard grid: the history column takes space, so there are 2
+-- with it and 3 without (the same presence rule as paneRoot).
+function M.bachecaColumns(historyNode)
+  return M.hasHistory(historyNode) and 2 or 3
+end
+
+-- Cuts `items` into rows of `columns` (at least 1); the last row may be short.
+function M.gridRows(items, columns)
+  local size = math.max(1, math.floor(columns))
+  local rows = {}
+  for start = 1, #items, size do
+    table.insert(rows, table.move(items, start, math.min(start + size - 1, #items), 1, {}))
+  end
+  return rows
+end
+
+-- The move argument for dropping card `fromId` on card `toId`, in the order
+-- `ids` as shown: "before:<to>" when moving backward, "after:<to>" when moving
+-- forward. Nil on itself or for an id that is not listed.
+function M.gridDropArg(ids, fromId, toId)
+  local from, to = nil, nil
+  for i, id in ipairs(ids) do
+    if id == fromId then
+      from = i
+    end
+    if id == toId then
+      to = i
+    end
+  end
+  if from == nil or to == nil or from == to then
+    return nil
+  end
+  return (from > to and "before:" or "after:") .. toId
+end
+
 return M

@@ -272,4 +272,61 @@ T.test("capChildren group keys are unique", function()
   T.eq(dup, false)
 end)
 
+T.test("bachecaColumns is 2 with the history column and 3 without", function()
+  T.eq(view.bachecaColumns({ type = "column" }), 2)
+  T.eq(view.bachecaColumns(true), 2)
+  T.eq(view.bachecaColumns(nil), 3)
+  T.eq(view.bachecaColumns(false), 3)
+end)
+
+T.test("gridRows cuts a list into rows of the column count, the last one short", function()
+  T.eq(view.gridRows({ "a", "b", "c", "d", "e", "f", "g" }, 3), { { "a", "b", "c" }, { "d", "e", "f" }, { "g" } })
+  T.eq(view.gridRows({ "a", "b", "c", "d" }, 2), { { "a", "b" }, { "c", "d" } })
+  T.eq(view.gridRows({ "a" }, 3), { { "a" } })
+  T.eq(view.gridRows({}, 3), {})
+end)
+
+T.test("gridRows keeps the order and does not mutate its input", function()
+  local list = {}
+  for i = 1, 769 do
+    list[i] = i
+  end
+  local rows = view.gridRows(list, 3)
+  T.eq(#rows, 257)
+  T.eq(rows[257], { 769 })
+  T.eq(rows[1], { 1, 2, 3 })
+  T.eq(#list, 769)
+end)
+
+T.test("gridRows treats a column count below 1 as 1", function()
+  T.eq(view.gridRows({ "a", "b" }, 0), { { "a" }, { "b" } })
+end)
+
+local GRID = { "a", "b", "c", "d" }
+
+T.test("gridDropArg drops before the target when moving backward and after it when moving forward", function()
+  T.eq(view.gridDropArg(GRID, "d", "b"), "before:b")
+  T.eq(view.gridDropArg(GRID, "c", "a"), "before:a")
+  T.eq(view.gridDropArg(GRID, "a", "c"), "after:c")
+  T.eq(view.gridDropArg(GRID, "b", "d"), "after:d")
+  T.eq(view.gridDropArg(GRID, "a", "b"), "after:b")
+  T.eq(view.gridDropArg(GRID, "b", "a"), "before:a")
+end)
+
+T.test("gridDropArg is nil on itself and for an unknown id", function()
+  T.eq(view.gridDropArg(GRID, "b", "b"), nil)
+  T.eq(view.gridDropArg(GRID, "x", "b"), nil)
+  T.eq(view.gridDropArg(GRID, "b", "x"), nil)
+  T.eq(view.gridDropArg({}, "a", "b"), nil)
+end)
+
+T.test("gridDropArg on the first and last of a long list", function()
+  local ids = {}
+  for i = 1, 769 do
+    ids[i] = "id" .. i
+  end
+  T.eq(view.gridDropArg(ids, "id1", "id769"), "after:id769")
+  T.eq(view.gridDropArg(ids, "id769", "id1"), "before:id1")
+end)
+
 T.finish()
