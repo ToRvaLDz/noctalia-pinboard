@@ -542,6 +542,48 @@ T.test("every order of deleting and undoing four pins keeps the original relativ
   walk({})
 end)
 
+-- Every interleaving in which each of the four pins is deleted once and then
+-- undone once (the undo after its own delete): 8!/2^4 = 2520 sequences, the
+-- ones the depth-limited walk above cannot reach.
+T.test("every interleaving of four deletes with their undos keeps the original relative order", function()
+  local base = { A, B, C, D4 }
+  local function replay(steps)
+    local nc, st = setup(four())
+    runLoad(st, nc)
+    local gone, trail = {}, {}
+    for _, id in ipairs(steps) do
+      if gone[id] then
+        T.eq(st:restorePin(id), "restored")
+        gone[id] = nil
+      else
+        T.eq(st:deletePin(id), "deleted")
+        gone[id] = true
+      end
+      table.insert(trail, id)
+      local want = without(base, gone)
+      local label = table.concat(trail, ">")
+      T.eq(ids(st.list), want, "list after " .. label)
+      T.eq(ids(stored(nc)), want, "pins.json after " .. label)
+    end
+  end
+  -- seen: id -> how many times it appears so far (1 = deleted, 2 = undone)
+  local function walk(steps, seen)
+    if #steps == 8 then
+      return replay(steps)
+    end
+    for _, id in ipairs(base) do
+      if (seen[id] or 0) < 2 then
+        local nextSteps = table.clone(steps)
+        table.insert(nextSteps, id)
+        local nextSeen = table.clone(seen)
+        nextSeen[id] = (seen[id] or 0) + 1
+        walk(nextSteps, nextSeen)
+      end
+    end
+  end
+  walk({}, {})
+end)
+
 T.test("a pin added between a delete and its undo does not move the restored pin", function()
   local nc, st = setup(four())
   runLoad(st, nc)
