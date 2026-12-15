@@ -25,6 +25,7 @@ function M.new()
     held = nil, -- callback kept by a "hold" run
     mutations = 0, -- writes, renames, removes and mkdirs so far
     crashAt = nil, -- see crashAfter
+    noEntry = "No such file or directory", -- the text of ENOENT
   }
 
   -- Failure injection: ops are read, write, rename, remove, info, list, mkdir.
@@ -90,9 +91,16 @@ function M.new()
     nc.fs[path] = contents
     return true, nil
   end
+  -- The error is the system's own text (ec.message(), luau_host.cpp:1497-1505),
+  -- in the language of the session: the host calls setlocale (main.cpp:273). An
+  -- empty path never exists, and a file renamed onto itself stays as it is.
   function nc.renameFile(from, to)
-    if fails("rename", from .. " " .. to) or nc.fs[from] == nil then
-      return false, "cannot rename " .. from
+    if fails("rename", from .. " " .. to) then
+      return false, "Permission denied"
+    elseif nc.fs[from] == nil then
+      return false, nc.noEntry
+    elseif from == to then
+      return true, nil
     end
     nc.fs[to] = nc.fs[from]
     nc.fs[from] = nil

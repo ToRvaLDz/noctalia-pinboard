@@ -237,6 +237,22 @@ function M:move(from, to, what)
   return ok
 end
 
+-- True only when the host says that there is no such file. fileExists cannot
+-- tell: it answers false on any error (luau_host.cpp:1551). A file renamed onto
+-- itself stays as it is, and otherwise the error has the reason, without a
+-- doubt about the target folder. Its text is in the user's language (main.cpp:273
+-- calls setlocale), so it is compared with the one of an empty path, which POSIX
+-- defines as no such file.
+function M:isMissing(rel)
+  local nc, file = self.deps.nc, self:path(rel)
+  local there, why = nc.renameFile(file, file)
+  if there then
+    return false
+  end
+  local _, noSuchFile = nc.renameFile("", "")
+  return why ~= nil and why == noSuchFile
+end
+
 -- Reading a text -------------------------------------------------------------
 
 -- cb(bytes) or cb(nil) when the file cannot be read. Returns false, and never
@@ -311,12 +327,13 @@ function M:deletePin(id)
   end
   local pin = self.list[index]
   local file = pins.payload(pin)
-  if self:isGone(file) then
-    return self:removeRecord(id)
-  end
   local wasReserved = self.trashIds[id] == true
   self.trashIds[id] = true
   local staged = self:move(file.rel, file.staged, "delete")
+  if not staged and self:isGone(file) then
+    self.trashIds[id] = nil
+    return self:removeRecord(id)
+  end
   local rest = pins.remove(self.list, id)
   if staged and self:save(rest) then
     self.list = rest
@@ -331,9 +348,8 @@ end
 -- The file is in neither place. While pins.json.v1 is there, or still has to be
 -- written, it may hold the text, so the answer is no.
 function M:isGone(file)
-  local nc = self.deps.nc
   for _, rel in ipairs({ file.rel, file.staged, M.LEGACY_COPY }) do
-    if nc.fileExists(self:path(rel)) then
+    if not self:isMissing(rel) then
       return false
     end
   end

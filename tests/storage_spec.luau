@@ -863,6 +863,7 @@ T.test("a pin whose file is in neither place is deleted at once, with nothing to
   put(nc, "images/" .. C .. ".png", "img")
   runLoad(st, nc)
   nc.fs[D .. "/texts/" .. A .. ".txt"], nc.fs[D .. "/images/" .. C .. ".png"] = nil, nil
+  nc.noEntry = "File o directory non esistente" -- the host answers in the user's language
   T.eq({ st:deletePin(A), st:deletePin(C) }, { "removed", "removed" })
   T.eq({ ids(st.list), ids(st.order), ids(stored(nc)) }, { { B }, { B }, { B } })
   T.eq({ trashNames(nc), st.trashIds, st.trashed, nc.notes }, { {}, {}, {}, {} })
@@ -877,6 +878,29 @@ T.test("deleting a pin without a file keeps it when the save fails, or while pin
   nc.clearFailures()
   put(nc, "pins.json.v1", "{}")
   T.eq({ st:deletePin(A), ids(st.list), ids(stored(nc)) }, { "failed", { A }, { A } })
+end)
+
+T.test("fileExists answers false on any error: a delete still keeps the file and its Undo", function()
+  local nc, st = setup({ text(A, "alpha") })
+  runLoad(st, nc)
+  nc.fileExists = function()
+    return false
+  end
+  T.eq({ st:deletePin(A), st.trashed[A] ~= nil, nc.fs[D .. "/trash/" .. A .. ".txt"] }, { "deleted", true, "alpha" })
+end)
+
+T.test("a delete that cannot move the file for another reason keeps the pin", function()
+  for _, dir in ipairs({ "texts/", "trash/" }) do
+    local nc, st = setup({ text(A, "alpha") })
+    runLoad(st, nc)
+    nc.fs[D .. "/texts/" .. A .. ".txt"] = nil
+    nc.fs[D .. "/" .. dir .. A .. ".txt"] = "alpha"
+    nc.failOn("rename", dir)
+    nc.fileExists = function()
+      return false
+    end
+    T.eq({ st:deletePin(A), ids(st.list), nc.notes[1].key }, { "failed", { A }, "notify.delete_failed" }, dir)
+  end
 end)
 
 T.test("a failed staging leaves everything as it was", function()

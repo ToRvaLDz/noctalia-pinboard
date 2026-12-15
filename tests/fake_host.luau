@@ -1297,7 +1297,7 @@ function M:_bindings(rt, hostId)
     local parent = parentOf(to)
     local ok, err
     if parent ~= nil and parent ~= "" and not h.nc.dirs[parent] then
-      ok, err = false, "cannot rename " .. from
+      ok, err = false, h.nc.noEntry
     else
       ok, err = h.nc.renameFile(from, to)
     end
