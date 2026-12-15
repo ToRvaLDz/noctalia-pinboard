@@ -239,4 +239,28 @@ function M.run(ctx, d)
   end
 end
 
+-- Pins the text of one entry of Noctalia's clipboard history. entryId is the
+-- native storage id: it is used for the read and the log line only. The Fissato
+-- gets its own id from newId, and job.id (which names the .incoming-* paths)
+-- is never set from it. The API is optional (the panel detects it too): a host
+-- without it answers with one notification, never with a silent failure.
+function M.runEntry(ctx, d, entryId)
+  local job = { ctx = ctx, d = d }
+  local read = d.nc.clipboardEntryText
+  if read == nil then
+    return finish(job, "notify.history_unavailable", nil, true)
+  end
+  local started = read(entryId, ctx.guard(function(text, err)
+    if text == nil then
+      d.nc.log("history entry " .. entryId .. " not read: " .. tostring(err))
+      return finish(job, "notify.history_read_failed", nil, true)
+    end
+    ingestText(job, text)
+  end))
+  if not started then
+    d.nc.log("history entry " .. entryId .. " not read: the read queue is full")
+    finish(job, "notify.history_read_failed", nil, true)
+  end
+end
+
 return M

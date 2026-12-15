@@ -481,4 +481,163 @@ T.test("a live id is never reused either", function()
   T.eq(ids(st.list), { "19b1bebd900-00000002", ID1 })
 end)
 
+-- Pin from the native history (runEntry) ---------------------------------
+
+local ENTRY = "1765700000000-12345678"
+
+-- Installs noctalia.clipboardEntryText on the fake: `answers` maps an id to a
+-- text, or to { err = "..." }; an id not in it answers "no such clipboard
+-- entry". hold keeps the callbacks in nc.heldReads for the spec to fire.
+local function history(nc, answers, hold)
+  nc.entryReads = {}
+  nc.heldReads = {}
+  nc.clipboardEntryText = function(id, cb)
+    table.insert(nc.entryReads, id)
+    local answer = answers[id]
+    local function deliver()
+      if type(answer) == "string" then
+        cb(answer, nil)
+      else
+        cb(nil, answer ~= nil and answer.err or "no such clipboard entry")
+      end
+    end
+    if hold then
+      table.insert(nc.heldReads, deliver)
+    else
+      deliver()
+    end
+    return true
+  end
+end
+
+local function pinEntry(d, id)
+  d.queue:push(function(ctx)
+    capture.runEntry(ctx, d, id)
+  end)
+end
+
+-- Like assertClean for a failed entry pin, with the next job's turn.
+local function assertEntryClean(d, nc, st, key)
+  T.eq({ st.list, d.published, incoming(nc), keys(nc) }, { {}, 0, {}, { key } })
+  local nextRan = false
+  d.queue:push(function(ctx)
+    nextRan = true
+    ctx.done()
+  end)
+  T.truthy(nextRan, "the next job runs")
+end
+
+T.test("a history text entry is pinned as an independent Fissato and published once", function()
+  local d, nc, st = host({ wlPaste = false })
+  history(nc, { [ENTRY] = "from history\nline 2" })
+  pinEntry(d, ENTRY)
+  T.eq(nc.entryReads, { ENTRY })
+  T.eq(ids(st.list), { ID1 })
+  T.eq({ st.list[1].kind, st.list[1].text, st.list[1].created }, { "text", "from history\nline 2", nc.time })
+  T.eq({ d.published, keys(nc), incoming(nc), #nc.runs }, { 1, {}, {}, 0 })
+  T.eq(pins.decode(nc.json.decode(nc.fs[D .. "/pins.json"]))[1].text, "from history\nline 2")
+end)
+
+T.test("a history entry whose text is already pinned moves that Fissato to the top", function()
+  local d, nc, st = host({ wlPaste = false })
+  history(nc, { [ENTRY] = "same", other = "other" })
+  pinEntry(d, ENTRY)
+  pinEntry(d, "other")
+  pinEntry(d, ENTRY)
+  T.eq({ #st.list, st.list[1].text, st.list[1].id, d.published }, { 2, "same", ID1, 3 })
+end)
+
+T.test("without the history API the job notifies once, changes nothing and frees the queue", function()
+  local d, nc, st = host({ wlPaste = false })
+  T.eq(nc.clipboardEntryText, nil)
+  pinEntry(d, ENTRY)
+  assertEntryClean(d, nc, st, "notify.history_unavailable")
+  T.eq(nc.notes[1].err, true)
+end)
+
+T.test("a refused read, an error and a nil text each notify the read failure and free the queue", function()
+  for _, how in ipairs({ "refused", "error", "nil", "disabled" }) do
+    local d, nc, st = host({ wlPaste = false })
+    history(nc, { [ENTRY] = { err = how == "disabled" and "clipboard history is disabled" or "cannot read clipboard entry" } })
+    if how == "refused" then
+      nc.clipboardEntryText = function()
+        return false
+      end
+    elseif how == "nil" then
+      nc.clipboardEntryText = function(_, cb)
+        cb(nil, nil)
+        return true
+      end
+    end
+    pinEntry(d, ENTRY)
+    assertEntryClean(d, nc, st, "notify.history_read_failed")
+    T.eq(nc.notes[1].err, true, how)
+  end
+end)
+
+T.test("an unknown id and an image entry notify the read failure", function()
+  for _, err in ipairs({ "no such clipboard entry", "clipboard entry is an image" }) do
+    local d, nc, st = host({ wlPaste = false })
+    history(nc, { [ENTRY] = { err = err } })
+    pinEntry(d, ENTRY)
+    assertEntryClean(d, nc, st, "notify.history_read_failed")
+  end
+end)
+
+T.test("a read error is logged with the entry id", function()
+  local d, nc = host({ wlPaste = false })
+  history(nc, { [ENTRY] = { err = "cannot read clipboard entry" } })
+  pinEntry(d, ENTRY)
+  local logged = false
+  for _, line in ipairs(nc.logs) do
+    logged = logged or (line:find(ENTRY, 1, true) ~= nil and line:find("cannot read clipboard entry", 1, true) ~= nil)
+  end
+  T.truthy(logged, "a log line names the entry and the error")
+end)
+
+T.test("a history text follows the same empty, size and UTF-8 rules", function()
+  local cases = {
+    { "   ", "notify.empty" },
+    { string.rep("a", MIB + 1), "notify.text_too_large" },
+    { "\xff", "notify.text_not_utf8" },
+  }
+  for _, case in ipairs(cases) do
+    local d, nc, st = host({ wlPaste = false })
+    history(nc, { [ENTRY] = case[1] })
+    pinEntry(d, ENTRY)
+    assertEntryClean(d, nc, st, case[2])
+  end
+  local d, nc, st = host({ wlPaste = false })
+  history(nc, { [ENTRY] = string.rep("a", MIB) })
+  pinEntry(d, ENTRY)
+  T.eq(#st.list, 1, "exactly 1 MiB is accepted")
+end)
+
+T.test("the native id is used for the read only: never as the Fissato id or in a path", function()
+  local native = ID1 -- a native id that also passes isValidId
+  local d, nc, st = host({ wlPaste = false })
+  history(nc, { [native] = "text" })
+  d.rand = function()
+    return 0xab
+  end
+  pinEntry(d, native)
+  T.truthy(st.list[1].id ~= native, "the Fissato gets its own id")
+  T.eq(st.list[1].id, "19b1bebd900-000000ab")
+  for path in pairs(nc.fs) do
+    T.falsy(path:find(native, 1, true), path)
+  end
+  T.falsy(nc.json.encode(st.list):find(native, 1, true))
+end)
+
+T.test("a late history answer after expire does nothing", function()
+  local d, nc, st = host({ wlPaste = false })
+  history(nc, { [ENTRY] = "late" }, true)
+  pinEntry(d, ENTRY)
+  T.eq({ #nc.heldReads, st.list }, { 1, {} })
+  nc.time += 70000
+  d.queue:expire()
+  nc.heldReads[1]()
+  T.eq({ st.list, d.published, keys(nc) }, { {}, 0, {} })
+end)
+
 T.finish()
