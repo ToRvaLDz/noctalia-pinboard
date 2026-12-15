@@ -27,7 +27,7 @@ local MIGRATE_SLICE = 50
 
 function M.begin(st, s)
   st.loaded, st.blocked, st.skipOrphans, st.unlisted = false, false, false, false
-  st.pendingBackups = {}
+  st.pendingBackups, st.refused = {}, nil
   s.list, s.held, s.changed = {}, {}, false
   if not M.ensureDirs(st) then
     return M.unreadable(st, s, "data dir")
@@ -210,16 +210,16 @@ function M.checkText(st, s, at, same)
   elseif s.held[file.name] then
     return M.checkText(st, s, at + 1, false)
   end
-  st:read(s.ctx, file.rel, function(contents, err)
+  st:read(s.ctx, file.rel, function(contents)
     if contents ~= original then
-      M.repairText(st, s, file, original, err)
+      M.repairText(st, s, file, original)
     end
     M.checkText(st, s, at + 1, same and contents == original)
   end)
 end
 
-function M.repairText(st, s, file, original, err)
-  if err == st.REFUSED or not st:writeAtomic(file.rel, original) then
+function M.repairText(st, s, file, original)
+  if not st:writeAtomic(file.rel, original) then
     s.held[file.name] = true
     return
   end

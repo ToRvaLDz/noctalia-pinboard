@@ -28,7 +28,6 @@ M.__index = M
 M.INDEX = "pins.json"
 local RECOVERED_DIR = "recovered"
 M.LEGACY_COPY = "pins.json.v1"
-M.REFUSED = "readFileAsync refused"
 
 function M.new(deps)
   return setmetatable({
@@ -219,12 +218,23 @@ function M:readText(pin, cb)
   end)
 end
 
--- cb(contents) or cb(nil, why), for a job: a refused read answers too.
+-- cb(contents) or cb(nil, why), for a job. A read the host refuses (4 are
+-- pending already) is asked again at every tick, until the job expires: to take
+-- it for a missing file would store a duplicate, or block the store at a load.
 function M:read(ctx, rel, cb)
   if not self.deps.nc.readFileAsync(self:path(rel), ctx.guard(cb)) then
-    self.deps.later(ctx.guard(function()
-      cb(nil, M.REFUSED)
-    end))
+    self.refused = ctx.guard(function()
+      self:read(ctx, rel, cb)
+    end)
+  end
+end
+
+-- Called from update().
+function M:tick()
+  local again = self.refused
+  self.refused = nil
+  if again ~= nil then
+    again()
   end
 end
 

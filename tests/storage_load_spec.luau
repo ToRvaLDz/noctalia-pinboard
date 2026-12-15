@@ -455,11 +455,29 @@ T.test("a candidate that cannot be read is not the same text", function()
   local p = F.start(nc)
   nc.failOn("read", A)
   T.eq(find(p, "same"), 2)
-  nc.readFileAsync = function()
-    return false
+end)
+
+T.test("a read the host refuses is asked again at the next tick: a duplicate is still found", function()
+  local nc = F.current({ F.text(A, "same") })
+  local p = F.start(nc)
+  local real, asked = nc.readFileAsync, 0
+  nc.readFileAsync = function(path, cb)
+    asked += 1
+    return asked > 2 and real(path, cb) or false
   end
-  T.eq(find(p, "same"), nil)
-  T.eq(p.failed, {}, "a refused read answers too")
+  local index = "waiting"
+  p.run(function(ctx, st)
+    st:findText(ctx, "same", function(at)
+      index = at
+      ctx.done()
+    end)
+  end)
+  T.eq({ index, asked }, { "waiting", 1 })
+  p.st:tick()
+  T.eq({ index, asked }, { "waiting", 2 })
+  p.st:tick()
+  p.st:tick()
+  T.eq({ index, asked, #p.failed }, { 1, 3, 0 })
 end)
 
 T.test("an Undo does not take a text with the same summary for its own", function()

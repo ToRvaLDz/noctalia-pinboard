@@ -596,6 +596,9 @@ end
 
 function update()
   queue:expire()
+  if store ~= nil then
+    store:tick()
+  end
   runLater()
   search:tick()
 end
