@@ -257,6 +257,8 @@ T.test("refused: wl-paste missing notifies, spawns nothing and creates nothing",
   T.eq(#h.runs, 0)
   T.eq(noteBodies(h), { "notify.selection_no_wl_paste" })
   T.eq({ published(h).count, #h.fileOps }, { 1, 0 })
+  send(h, svc)
+  T.eq(noteBodies(h), { "notify.selection_no_wl_paste", "notify.selection_no_wl_paste" })
 end)
 
 T.test("refused: at 150 cards the limit is notified and nothing is created", function()
@@ -264,6 +266,8 @@ T.test("refused: at 150 cards the limit is notified and nothing is created", fun
   send(h, svc)
   T.eq(noteBodies(h), { "notify.notes_limit" })
   T.eq({ published(h).count, #h.fileOps }, { 150, 0 })
+  send(h, svc)
+  T.eq(noteBodies(h), { "notify.notes_limit", "notify.notes_limit" })
 end)
 
 T.test("refused: a blocked store notifies once and creates nothing", function()
@@ -276,6 +280,9 @@ T.test("refused: a blocked store notifies once and creates nothing", function()
   T.eq(h.notes[#h.notes].body, "notify.notes_unreadable")
   T.eq(rev(h, Fixture.NOTES_KEY), notesRev, "nothing was published")
   T.eq(#h.fileOps, 0)
+  send(h, svc)
+  T.eq(#h.notes, before + 2)
+  T.eq(h.notes[#h.notes].body, "notify.notes_unreadable")
 end)
 
 T.test("a failed order write leaves no card file and no confirmation, and the next command works", function()
