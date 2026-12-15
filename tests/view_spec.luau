@@ -30,6 +30,7 @@ T.test("flatPreview folds U+2028 and every other line separator into one space",
   T.eq(view.flatPreview("one\u{2028}two"), "one two")
   T.eq(view.flatPreview("a\u{2028}\u{2029}\r\n\rb"), "a b")
   T.eq(view.flatPreview("a \u{2028} b"), "a b")
+  T.eq(view.flatPreview("a\vb\fc\u{85}d"), "a b c d")
 end)
 
 T.test("flatPreview of many short lines is a single line", function()

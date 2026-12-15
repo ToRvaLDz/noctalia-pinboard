@@ -8,8 +8,9 @@ local M = {}
 M.PREVIEW_MAX_CHARS = 500
 local ELLIPSIS = "…"
 
--- Nothing below runs a Lua pattern over the text, and every search is a plain
--- find (`string.find(s, x, 1, true)`): on the host each pattern step calls the
+-- The previews run no Lua pattern over the shown text (only the `%S` that finds
+-- where it starts), and every other search is a plain find
+-- (`string.find(s, x, 1, true)`): on the host each pattern step calls the
 -- interrupt hook that enforces the 25 ms callback budget, so a gsub over 100
 -- rows costs milliseconds even when nothing matches, while a plain find is one
 -- native call per match. Do not "simplify" this to gsub, and do not use a
@@ -99,12 +100,12 @@ local function foldBreaks(s)
 end
 
 -- The breaks other than LF (CRLF is already LF after preview).
-local OTHER_BREAKS = { "\r", "\u{2028}", "\u{2029}" }
+local OTHER_BREAKS = { "\r", "\v", "\f", "\u{85}", "\u{2028}", "\u{2029}" }
 
 -- The preview as one paragraph, for a box of a fixed height: the host's maxLines
 -- counts the lines of each paragraph (pango_layout_set_height), so a text with
 -- line breaks would draw more lines than that and leave the box. LF, CRLF, a
--- lone CR, U+2028 and U+2029 are all line breaks here.
+-- lone CR, VT, FF, NEL (U+0085), U+2028 and U+2029 are all line breaks here.
 function M.flatPreview(text)
   local flat = M.preview(text)
   for _, separator in ipairs(OTHER_BREAKS) do
