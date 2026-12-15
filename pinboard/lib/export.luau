@@ -2,10 +2,11 @@
 -- Export of NoteCards to .txt files: file names, content and the writer.
 -- No requires: the host table (`nc`) arrives as an argument.
 --
--- The host offers no exclusive create: renameFile overwrites an existing
--- target and writeFile truncates (noctalia-v5 v5.7.0, luau_host.cpp:1391-1410).
--- The writer therefore rechecks fileExists just before each rename, which
--- narrows the race with another program but cannot close it.
+-- The host offers no exclusive create: writeFile opens with O_TRUNC
+-- (noctalia-v5 v5.7.0, luau_host.cpp:1391-1410) and renameFile is
+-- std::filesystem::rename (1484-1506), which replaces an existing target on
+-- POSIX. The writer therefore rechecks fileExists just before each rename,
+-- which narrows the race with another program but cannot close it.
 local M = {}
 
 M.MAX_BASE_BYTES = 100

@@ -116,8 +116,10 @@ end
 -- panel.openContextMenu needs (plugin_bindings.cpp:848-854): the reconciler wires
 -- setOnRightClickWithPointer on buttons alone (ui_tree_reconciler.cpp:2142-2155),
 -- while a left click (1052-1058, drag source 1641-1643) and a drop (1663-1665)
--- pass the bare callback name. A right click on any other node is not delivered
--- by the host at all, so the driver refuses it.
+-- pass the bare callback name. A right click on any other node is refused by the
+-- driver: the host wires onRightClick on buttons only. (A pixel stream also takes
+-- an onRightClick, without a pointer context; the plugin uses none, so the fake
+-- leaves pixel streams out on purpose.)
 function M.driver(rt)
   local drv = {}
 
