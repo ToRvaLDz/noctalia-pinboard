@@ -37,6 +37,7 @@ host_widget_spec.luau|widget|local SRC = "widget"|local SRC = "panel"
 host_tile_spec.luau|tile|  noctalia.state.set(TAB_KEY, TAB_PINS)|
 host_tile_spec.luau|tile|local TAB_PINS = "pins"|local TAB_PINS = "notes"
 host_tile_spec.luau|tile|  noctalia.togglePanel(PANEL_ID)|
+host_interrupt_spec.luau|service|  notify("notify.operation_failed", nil, true)|
 host_notes_spec.luau|service|      notifyNoteDeleted(id)|
 host_notes_selection_spec.luau|service|  elseif action == "note-from-selection" then|  elseif false then
 host_notes_panel_spec.luau|panel|        notesTab.leave()|

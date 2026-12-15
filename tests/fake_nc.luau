@@ -126,6 +126,22 @@ function M.new()
     table.insert(nc.logs, msg)
   end
 
+  -- The service's later(fn): runs fn in a callback of its own, first in first
+  -- out, one at a time. Here it runs them in turn once the outermost call is
+  -- back in this loop, so a chain never nests.
+  local waiting, looping = {}, false
+  function nc.later(fn)
+    table.insert(waiting, fn)
+    if looping then
+      return
+    end
+    looping = true
+    while #waiting > 0 do
+      table.remove(waiting, 1)()
+    end
+    looping = false
+  end
+
   -- The scripted process runner. A runner returns a result table, false (could
   -- not start), "hold" (callback kept in nc.held for the test to fire) or nil.
   function nc.runAsync(cmd, onResult, timeoutMs)

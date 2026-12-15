@@ -1,11 +1,17 @@
 --!nonstrict
 local T = require("./assert")
 local Queue = require("../pinboard/lib/queue")
+local fakeNc = require("./fake_nc")
 
-local function make()
+-- opts.later: how a job is started (default: at once, through the fake's own
+-- loop); opts.onFail.
+local function make(opts)
+  opts = opts or {}
   local clock = { now = 0 }
   local logs = {}
   local q = Queue.new({
+    later = opts.later or fakeNc.new().later,
+    onFail = opts.onFail,
     now = function()
       return clock.now
     end,
@@ -171,6 +177,178 @@ T.test("expire with no job or a fresh job is a no-op", function()
   clock.now = 10
   q:expire()
   T.truthy(ctx1.alive())
+end)
+
+-- One job per callback -------------------------------------------------------
+
+-- A later() that keeps the functions; callback() runs the oldest one, as one
+-- host callback does.
+local function manual()
+  local waiting = {}
+  local function later(fn)
+    table.insert(waiting, fn)
+  end
+  local function callback()
+    local fn = table.remove(waiting, 1)
+    if fn ~= nil then
+      fn()
+    end
+  end
+  return later, callback, waiting
+end
+
+T.test("a job starts in a callback of its own, never in the one that pushed it or ended the last", function()
+  local later, callback, waiting = manual()
+  local q = make({ later = later })
+  local order = {}
+  for i = 1, 3 do
+    q:push(function(ctx)
+      table.insert(order, i)
+      ctx.done()
+    end)
+  end
+  T.eq(order, {}, "nothing starts in the pushing callback")
+  for i = 1, 3 do
+    callback()
+    T.eq(#order, i, "one job per callback")
+  end
+  T.eq({ order, #waiting }, { { 1, 2, 3 }, 0 })
+end)
+
+T.test("a job that ends in an async callback leaves the next one to a callback of its own", function()
+  local later, callback = manual()
+  local q = make({ later = later })
+  local first, ran = nil, false
+  q:push(function(ctx)
+    first = ctx
+  end)
+  q:push(function()
+    ran = true
+  end)
+  callback()
+  first.done()
+  T.falsy(ran)
+  callback()
+  T.truthy(ran)
+end)
+
+T.test("a start that was lost is asked for again by expire", function()
+  local later, callback, waiting = manual()
+  local q = make({ later = later })
+  local ran = 0
+  q:push(function(ctx)
+    ran += 1
+    ctx.done()
+  end)
+  table.clear(waiting) -- the host dropped it
+  callback()
+  T.eq(ran, 0)
+  q:expire()
+  callback()
+  callback()
+  T.eq(ran, 1)
+end)
+
+-- onFail --------------------------------------------------------------------
+
+local function failures()
+  local seen = {}
+  return seen, function(name)
+    table.insert(seen, name or "unnamed")
+  end
+end
+
+T.test("onFail hears of a job that throws at its start, in a guarded callback, or expires, with its name", function()
+  local seen, onFail = failures()
+  local q, clock = make({ onFail = onFail })
+  q:push(function()
+    error("boom")
+  end, "first")
+  T.eq(seen, { "first" })
+  local cb
+  q:push(function(ctx)
+    cb = ctx.guard(function()
+      error("late boom")
+    end)
+  end, "second")
+  cb()
+  T.eq(seen, { "first", "second" })
+  q:push(function() end)
+  clock.now = 5000
+  q:expire()
+  T.eq(seen, { "first", "second", "unnamed" })
+end)
+
+T.test("onFail hears of a job that throws after it called done", function()
+  local seen, onFail = failures()
+  local q = make({ onFail = onFail })
+  local ran = false
+  q:push(function(ctx)
+    ctx.done()
+    error("killed on the way out")
+  end, "x")
+  q:push(function(ctx)
+    ran = true
+    ctx.done()
+  end)
+  T.eq({ seen, ran }, { { "x" }, true })
+end)
+
+T.test("onFail stays silent for a job that ends well and for a late callback", function()
+  local seen, onFail = failures()
+  local q = make({ onFail = onFail })
+  local cb
+  q:push(function(ctx)
+    cb = ctx.guard(function()
+      error("too late")
+    end)
+    ctx.done()
+  end)
+  cb()
+  T.eq(seen, {})
+end)
+
+T.test("a job put in front by onFail runs before the ones that waited", function()
+  local order = {}
+  local q
+  q = make({
+    onFail = function()
+      q:pushFront(function(ctx)
+        table.insert(order, "repair")
+        ctx.done()
+      end)
+    end,
+  })
+  local cb
+  q:push(function(ctx)
+    cb = ctx.guard(function()
+      error("boom")
+    end)
+  end)
+  q:push(function(ctx)
+    table.insert(order, "waiting")
+    ctx.done()
+  end)
+  cb()
+  T.eq(order, { "repair", "waiting" })
+end)
+
+T.test("an onFail that throws does not stop the queue", function()
+  local ran = false
+  local q, _, logs = make({
+    onFail = function()
+      error("onFail boom")
+    end,
+  })
+  q:push(function()
+    error("boom")
+  end)
+  q:push(function(ctx)
+    ran = true
+    ctx.done()
+  end)
+  T.truthy(ran)
+  T.truthy(logs[2]:find("onFail boom", 1, true))
 end)
 
 T.finish()

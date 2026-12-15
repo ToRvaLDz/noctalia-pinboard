@@ -50,7 +50,7 @@ end
 
 -- Runs the load job through a real queue so guards and ctx behave as live.
 local function runLoad(st, nc)
-  local q = Queue.new({ now = nc.nowMs, log = nc.log, maxJobMs = 60000 })
+  local q = Queue.new({ now = nc.nowMs, log = nc.log, later = nc.later, maxJobMs = 60000 })
   local finished = false
   q:push(function(ctx)
     st:load(ctx, function()

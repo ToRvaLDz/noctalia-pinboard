@@ -60,4 +60,43 @@ T.test("opsPerCallback: resetOps clears the grouping, and a kind filter leaves o
   T.eq(h:opsPerCallback(), {})
 end)
 
+-- The scripted budget kill ---------------------------------------------------
+
+local KILLED = [[
+function caught()
+  local ok = pcall(function()
+    noctalia.writeFile("/d/first", "x")
+    noctalia.writeFile("/d/second", "x")
+  end)
+  noctalia.writeFile("/d/" .. tostring(ok), "x")
+end
+function uncaught()
+  noctalia.writeFile("/d/third", "x")
+  noctalia.writeFile("/d/fourth", "x")
+end
+]]
+
+T.test("killAfter: the named call completes, then raises once; the rest of the callback is not stopped again", function()
+  local h = mk({ a = KILLED })
+  h.nc.dirs["/d"] = true
+  local a = h:start("a")
+  h:killAfter("a", "writeFile")
+  a:post(a.env.caught)
+  h:drain()
+  T.eq(h.nc.names("/d"), { "false", "first" })
+end)
+
+T.test("killAfter: outside a pcall the callback ends and the host carries on", function()
+  local h = mk({ a = KILLED })
+  h.nc.dirs["/d"] = true
+  local a = h:start("a")
+  h:killAfter("a", "writeFile", function(path)
+    return path == "/d/third"
+  end)
+  a:post(a.env.uncaught)
+  a:post(a.env.caught)
+  h:drain()
+  T.eq(h.nc.names("/d"), { "first", "second", "third", "true" })
+end)
+
 T.finish()

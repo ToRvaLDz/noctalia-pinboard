@@ -28,6 +28,9 @@ local FakeUi = require("./fake_ui")
 local M = {}
 M.__index = M
 
+-- The message of the host's budget interrupt (luau_host.cpp:3626-3631).
+local KILLED = "exceeded its CPU budget"
+
 local MISSING = "entry sources missing: run tests/run.sh"
 
 -- The plugin id of pinboard/plugin.toml; a panel is addressed <id>:<entry id>.
@@ -192,6 +195,7 @@ function M.new(entries)
     warnings = {},
     violations = {}, -- host contract errors, re-raised by the next drain
     clipboardOk = true,
+    kill = nil, -- the armed budget kill, see killAfter
     -- the history API: { kind = "missing" } (both functions read as nil, the
     -- default), { kind = "disabled" } (clipboardHistory() returns nil) or
     -- { kind = "list", entries }, see setHistory
@@ -304,7 +308,9 @@ function Runtime:_runOne()
   self:_applyClose()
   local toggles = self.toggles
   self.toggles = {}
-  if not ok then
+  -- a budget kill outside any pcall ends the callback: the host logs it and
+  -- carries on (luau_host.cpp callWithBudget)
+  if not ok and tostring(err):find(KILLED, 1, true) == nil then
     error(err, 0)
   end
   -- togglePanel is a side effect applied after the callback returned
@@ -1519,6 +1525,9 @@ function M:_bindings(rt, hostId)
   -- The history API exists only on a host that has it: while the history is
   -- missing both members read as nil, and a script detects them at call time.
   local history = h:_historyBindings(rt, hostId)
+  nc = h:_killable(rt, nc, "")
+  nc.state = h:_killable(rt, nc.state, "state.")
+  nc.json = h:_killable(rt, nc.json, "json.")
   return setmetatable(nc, {
     __index = function(_, member)
       if member == "clipboardHistory" or member == "clipboardEntryText" then
@@ -1651,6 +1660,39 @@ function M:_shortcutBindings(rt)
       violation(h, "unfaked host call shortcut." .. tostring(member))
     end,
   })
+end
+
+-- The CPU budget's kill, scripted: the next call of noctalia.<api> in runtime
+-- `name` (for which match(...) holds, when given) completes and then raises
+-- once, as interruptIfBudgetExceeded does at the first step of the script after
+-- a native call that overran (luau_host.cpp:3616-3632). The interrupt turns the
+-- budget off, so what runs after a pcall caught it is not stopped again.
+function M:killAfter(name, api, match)
+  self.kill = { name = name, api = api, match = match }
+end
+
+function M:_checkKill(rt, api, ...)
+  local kill = self.kill
+  if kill ~= nil and kill.name == rt.name and kill.api == api and (kill.match == nil or kill.match(...)) then
+    self.kill = nil
+    error(KILLED, 0)
+  end
+end
+
+-- `members` with every function followed by the check above.
+function M:_killable(rt, members, prefix)
+  local out = {}
+  for member, value in pairs(members) do
+    out[member] = value
+    if type(value) == "function" then
+      out[member] = function(...)
+        local results = table.pack(value(...))
+        self:_checkKill(rt, prefix .. member, ...)
+        return table.unpack(results, 1, results.n)
+      end
+    end
+  end
+  return out
 end
 
 -- R9 (luau_host.cpp:4122-4126): a relative path ending in .luau; only the

@@ -162,12 +162,13 @@ T.test("a job that expires mid-export ends there: the late continuation writes n
     return write(path, contents)
   end
   svc:ipc("note-export-all")
-  svc:_runOne() -- the job starts and kicks its first slice
-  svc:tick() -- the watchdog tick queues behind that slice
+  svc:_runOne() -- the command asks for the job's callback
+  svc:tick() -- the watchdog tick queues behind the first slice
   h:drain()
   T.truthy(logged(svc, "job expired"))
   T.eq(sum(h:opsPerCallback("write")), SLICE)
-  T.eq(#h.notes, 0)
+  T.eq(#h.notes, 1)
+  T.eq(h.notes[1].body, "notify.operation_failed")
   -- the queue moved on: the next export runs whole
   h.nc.writeFile = write
   svc:ipc("note-export-all")
@@ -196,8 +197,8 @@ end)
 T.test("a continuation the mailbox dropped is picked up by the next update tick", function()
   local h, svc = boot(many(120, titled))
   svc:ipc("note-export-all")
-  svc:_runOne() -- the job starts and kicks its first slice
-  svc:_runOne() -- the first slice runs and kicks the second
+  svc:_runOne() -- the command asks for the job's callback
+  svc:_runOne() -- the job starts, writes its first slice and asks for the second
   T.eq(sum(h:opsPerCallback("write")), SLICE)
   svc.mailbox = {} -- the host drops the watcher event of a full mailbox
   h:drain()
@@ -224,7 +225,7 @@ T.test("a tick that ends a hung job does not run the next export's first slice b
   local h, svc = boot(many(120, titled))
   svc:ipc("note-export-all")
   svc:ipc("note-export-all")
-  svc:_runOne() -- the first job starts and kicks
+  svc:_runOne() -- the first command asks for the job's callback
   svc:_runOne() -- its other command is queued behind it
   h.nc.time += 61000 -- the first job hangs past the watchdog
   svc:tick()

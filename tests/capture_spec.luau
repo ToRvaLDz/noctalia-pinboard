@@ -68,7 +68,7 @@ local function host(opts)
   d.publish = function()
     d.published += 1
   end
-  d.queue = Queue.new({ now = nc.nowMs, log = nc.log, maxJobMs = 60000 })
+  d.queue = Queue.new({ now = nc.nowMs, log = nc.log, later = nc.later, maxJobMs = 60000 })
   return d, nc, st
 end
 

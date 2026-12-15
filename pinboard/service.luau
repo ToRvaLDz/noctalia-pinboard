@@ -165,7 +165,50 @@ local function startStore()
   return true
 end
 
-local queue = Queue.new({ now = noctalia.nowMs, log = noctalia.log, maxJobMs = MAX_JOB_MS })
+-- later(fn) runs fn in a host callback of its own. The host gives one callback
+-- 25 ms of thread CPU (luau_host.cpp:4009-4015, script_runtime.cpp:54), so work
+-- that does not fit continues in a fresh one. The service sets a private state
+-- key and watches it itself: state.set notifies every watcher of the plugin,
+-- the setter's own runtime included, and never skips an equal value
+-- (plugin_state_store.cpp:12-30; luau_host.cpp:3260-3262 stateSet), each
+-- notification is one event in the runtime's FIFO mailbox
+-- (script_runtime.cpp:639-646, 717-760), and each event runs under its own
+-- kCallBudget (script_runtime.cpp:843-850; luau_host.cpp:3500-3520, 4045-4048).
+-- One event runs one function, the oldest; update() runs one too, for an event
+-- the mailbox dropped (script_runtime.cpp:509-528), and an event that finds
+-- none left does nothing.
+local LATER_KEY = "pinboard.later"
+local waiting = {}
+local kicks = 0
+
+local function later(fn)
+  table.insert(waiting, fn)
+  kicks += 1
+  noctalia.state.set(LATER_KEY, { n = kicks })
+end
+
+local function runLater()
+  local fn = table.remove(waiting, 1)
+  if fn ~= nil then
+    fn()
+  end
+end
+
+noctalia.state.watch(LATER_KEY, runLater)
+
+-- A job that threw, was stopped by the host's CPU budget or expired may have
+-- done half of its work: the user is told, whatever the job was.
+local function onJobFailed()
+  notify("notify.operation_failed", nil, true)
+end
+
+local queue = Queue.new({
+  now = noctalia.nowMs,
+  log = noctalia.log,
+  later = later,
+  onFail = onJobFailed,
+  maxJobMs = MAX_JOB_MS,
+})
 
 local UNDO_ACTION = "undo"
 local COPY_TIMEOUT_MS = 5000
@@ -463,39 +506,10 @@ local function noteFromSelectionJob()
   end
 end
 
--- The host gives one callback 25 ms of thread CPU (luau_host.cpp:4009-4015,
--- script_runtime.cpp:54), and 300 files cost 12 to 14 ms in native file calls
--- alone. An export therefore writes EXPORT_SLICE_CARDS cards per callback and
--- continues in a fresh one. The service sets a private state key and watches
--- it itself: state.set notifies every watcher of the plugin, the setter's own
--- runtime included, and never skips an equal value
--- (plugin_state_store.cpp:12-30; luau_host.cpp:3260-3262 stateSet), each
--- notification is one event in the runtime's FIFO mailbox
--- (script_runtime.cpp:639-646, 717-760), and each event runs under its own
--- kCallBudget: processEvent dispatches a state watch result to
--- callStateWatchCallback (script_runtime.cpp:843-850), which runs callWithBudget,
--- and that calls beginBudget again for every call (luau_host.cpp:3500-3520,
--- 4045-4048, 4009-4015). Only an overrun adds to the runtime's unhealthy count
--- (script_runtime.cpp:1155-1182), and a slice stays inside the budget.
--- A command queued meanwhile waits in `queue` until the job is done. The one
--- continuation in flight is `exportStep`, consumed by whoever runs first: the
--- watcher, or update() when the mailbox dropped the event
--- (script_runtime.cpp:509-528). Export all always starts through that kick, so
--- its first slice never shares a callback with the end of the job before it.
+-- An export writes EXPORT_SLICE_CARDS cards per callback: 300 files cost 12 to
+-- 14 ms in native file calls alone. A command queued meanwhile waits in `queue`
+-- until the job is done.
 local EXPORT_SLICE_CARDS = 50
-local EXPORT_STEP_KEY = "pinboard.export_step"
-local exportStep = nil
-local exportKicks = 0
-
-local function runExportStep()
-  local step = exportStep
-  exportStep = nil
-  if step ~= nil then
-    step()
-  end
-end
-
-noctalia.state.watch(EXPORT_STEP_KEY, runExportStep)
 
 -- Ends the export of `batch`: one notification with the total, and the failure.
 local function reportExport(batch, configured)
@@ -510,9 +524,8 @@ end
 -- Writes `cards` to the export folder and reports it, EXPORT_SLICE_CARDS per
 -- callback, then ends the job. The cards are copied now: the ones exported are
 -- those present at the start. A relative folder is refused: the host's working
--- directory is not the user's. `inline` writes the first slice in this very
--- callback (one card); otherwise the first slice waits for a fresh callback.
-local function exportCards(ctx, cards, inline)
+-- directory is not the user's.
+local function exportCards(ctx, cards)
   local configured = noctalia.getConfig("export_dir")
   if type(configured) ~= "string" or configured == "" then
     configured = DEFAULT_EXPORT_DIR
@@ -532,23 +545,14 @@ local function exportCards(ctx, cards, inline)
     return ctx.done()
   end
   local slice
-  local function kick()
-    exportStep = slice
-    exportKicks += 1
-    noctalia.state.set(EXPORT_STEP_KEY, { n = exportKicks })
-  end
   slice = ctx.guard(function()
     if batch:step(EXPORT_SLICE_CARDS) then
       reportExport(batch, configured)
       return ctx.done()
     end
-    kick()
+    later(slice)
   end)
-  if inline then
-    slice()
-  else
-    kick()
-  end
+  slice()
 end
 
 local function noteExportJob(id)
@@ -558,7 +562,7 @@ local function noteExportJob(id)
       noctalia.log("note-export: unknown id " .. id)
       return ctx.done()
     end
-    exportCards(ctx, { card }, true)
+    exportCards(ctx, { card })
   end
 end
 
@@ -684,7 +688,7 @@ end
 
 function update()
   queue:expire()
-  runExportStep()
+  runLater()
 end
 
 function onIpc(event, payload)
