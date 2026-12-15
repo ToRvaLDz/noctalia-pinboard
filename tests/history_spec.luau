@@ -161,7 +161,7 @@ local function formatter(nowMs)
     now = function()
       return nowMs
     end,
-    timeFormat = "{:%H:%M}",
+    timePattern = "{:%H:%M}",
     formatTime = function(pattern, seconds)
       if pattern == "{:%H:%M}" then
         return os.date("!%H:%M", seconds)
@@ -213,9 +213,11 @@ T.test("rowModel skips leading blanks and keeps the rest", function()
   T.eq(history.rowModel(entry("e2", { preview = "     ", byteSize = 5 }), FMT).text, "")
 end)
 
-T.test("rowModel turns U+2029 into a space", function()
+T.test("rowModel turns U+2028 and U+2029 into a space", function()
   local row = history.rowModel(entry("e1", { preview = "one\u{2029}two\u{2029}three", byteSize = 17 }), FMT)
   T.eq(row.text, "one two three")
+  local line = "one\u{2028}two\u{2028}three\u{2029}four"
+  T.eq(history.rowModel(entry("e2", { preview = line, byteSize = #line }), FMT).text, "one two three four")
 end)
 
 T.test("rowModel ends in an ellipsis only when the entry is longer than its preview", function()

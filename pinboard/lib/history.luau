@@ -20,7 +20,8 @@ M.MAX_ROWS = 50
 M.DATE_PATTERN = "%-d %b"
 local DAY_PATTERN = "%Y-%m-%d"
 local ELLIPSIS = "…"
-local PARAGRAPH_SEPARATOR = "\u{2029}"
+-- Both Unicode line breaks the host leaves in a preview (it folds only \n, \r, \t).
+local LINE_BREAKS = { "\u{2028}", "\u{2029}" }
 
 -- The first MAX_ROWS entries exactly as the API gave them (Bloccata entries
 -- stay on top because the API puts them there, never by a sort here).
@@ -82,14 +83,16 @@ function M.formatSize(bytes)
 end
 
 -- The shell's time format for an entry copied today, the date otherwise.
--- fmt: { now() -> ms, formatTime(pattern, seconds), timeFormat }. "Today" is
+-- fmt: { now() -> ms, formatTime(pattern, seconds), timePattern }. timePattern
+-- is a string: the caller passes noctalia.timeFormat() (the call, not the
+-- function). "Today" is
 -- decided by formatting both instants as a calendar day, so it follows the
 -- formatter's own zone and midnight.
 function M.formatTime(ms, fmt)
   local seconds = math.floor(ms / 1000)
   local nowSeconds = math.floor(fmt.now() / 1000)
   if fmt.formatTime(DAY_PATTERN, seconds) == fmt.formatTime(DAY_PATTERN, nowSeconds) then
-    return fmt.formatTime(fmt.timeFormat, seconds)
+    return fmt.formatTime(fmt.timePattern, seconds)
   end
   return fmt.formatTime(M.DATE_PATTERN, seconds)
 end
@@ -112,8 +115,10 @@ end
 
 local function previewText(entry)
   local preview = entry.preview
-  if preview:find(PARAGRAPH_SEPARATOR, 1, true) ~= nil then
-    preview = preview:gsub(PARAGRAPH_SEPARATOR, " ")
+  for _, mark in ipairs(LINE_BREAKS) do
+    if preview:find(mark, 1, true) ~= nil then
+      preview = preview:gsub(mark, " ")
+    end
   end
   local text = trimBlanks(preview)
   if entry.byteSize > #entry.preview then
