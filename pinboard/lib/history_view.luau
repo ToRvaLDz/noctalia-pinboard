@@ -28,7 +28,8 @@ local function header(kit)
 end
 
 -- The time line of a row; a Bloccata entry has a lock first, with its tooltip.
--- The lock's row takes the click too, so a click on the glyph still copies.
+-- On a text row the lock's row takes the click too, so a click on the glyph
+-- still copies; an image row has no handlers and nothing to click.
 local function timeLine(kit, row, handlers)
   local ui = kit.ui
   local children = {}
@@ -37,9 +38,9 @@ local function timeLine(kit, row, handlers)
       key = "hlock:" .. row.id,
       tooltip = kit.tr("panel.history_locked"),
       align = "center",
-      onClick = function()
+      onClick = handlers ~= nil and function()
         handlers.copy(row.id)
-      end,
+      end or nil,
     }, { ui.glyph({ name = "lock", size = 12, color = "on_surface_variant" }) })
   end
   children[#children + 1] = ui.label({ text = row.time, fontSize = 11, color = "on_surface_variant" })
@@ -116,7 +117,7 @@ local function imageRow(kit, row)
     ui.glyph({ name = "photo", size = 18, color = "on_surface_variant" }),
     ui.column({ flexGrow = 1, gap = 2 }, {
       ui.label({ text = kit.tr("panel.history_image", { size = row.size }), fontSize = 13, color = "on_surface_variant" }),
-      ui.label({ text = row.time, fontSize = 11, color = "on_surface_variant" }),
+      timeLine(kit, row, nil),
     }),
   })
 end

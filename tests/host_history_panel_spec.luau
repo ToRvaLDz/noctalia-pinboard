@@ -204,9 +204,21 @@ T.test("an image row is grey and inert: size and time, the hint as a tooltip, no
   T.eq(pnl:find("hpin:i1"), nil)
   T.eq(pnl:find("hbody:i1"), nil)
   T.eq(lastCall(pnl, "panel.history_image").subst, { size = "1.2 MB" })
-  T.eq(row.children[2].children[2].props.text, "08:11")
+  T.eq(pnl:find("htime:i1").children[1].props.text, "08:11")
+  T.eq(pnl:find("hlock:i1"), nil, "an image that is not locked has no lock")
   T.eq(row.children[1].props.name, "photo")
   T.truthy(pnl:find("hpin:e1"), "the text row beside it is still active")
+end)
+
+T.test("a locked image entry shows the lock too, and is still inert", function()
+  local _, _, pnl = bootOpen(function(host)
+    host:setHistory({ { id = "i1", image = true, size = 10, pinned = true } })
+  end)
+  local lock = pnl:find("hlock:i1")
+  T.eq(lock.props.tooltip, "panel.history_locked")
+  T.eq(lock.props.onClick, nil)
+  T.eq(pnl:find("himage:i1").props.onClick, nil)
+  T.eq(pnl:find("hpin:i1"), nil)
 end)
 
 -- The cap and its footer ------------------------------------------------------
