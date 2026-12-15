@@ -23,7 +23,8 @@ local SWATCH_CELL = 34
 local DIM = "on_surface_variant/0.6"
 
 -- A 34 px button made of a row. kind: "outline" | "primary" | "ghost".
--- A disabled one has no onClick and is dimmed.
+-- A disabled one has no onClick and is dimmed. `tail` (optional) is extra room
+-- on the right: a row's paddingH is the same on both sides.
 local function headerButton(kit, spec)
   local ui = kit.ui
   local props = {
@@ -47,9 +48,18 @@ local function headerButton(kit, spec)
     color = "on_surface"
   end
   props.onClick = spec.enabled and spec.onClick or nil
+  local glyph = ui.glyph({ name = spec.glyph, size = 16, color = color })
+  local label = ui.label({ text = spec.text, fontSize = 13, fontWeight = spec.weight, color = color })
+  if spec.tail == nil then
+    return ui.row(props, { glyph, label })
+  end
+  -- boxes instead of the row's gap, which would also widen the tail
+  props.gap = 0
   return ui.row(props, {
-    ui.glyph({ name = spec.glyph, size = 16, color = color }),
-    ui.label({ text = spec.text, fontSize = 13, fontWeight = spec.weight, color = color }),
+    glyph,
+    ui.box({ width = spec.gap, height = 1 }),
+    label,
+    ui.box({ width = spec.tail, height = 1 }),
   })
 end
 
@@ -230,7 +240,8 @@ local function backButton(kit, onClick)
     glyph = "chevron-left",
     text = kit.tr("panel.back"),
     weight = "medium",
-    paddingH = 10,
+    paddingH = 8,
+    tail = 4,
     gap = 4,
     enabled = true,
     onClick = onClick,

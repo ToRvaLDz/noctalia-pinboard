@@ -31,6 +31,9 @@ T.test("open: a click on a card shows loading, then the edit view with the title
   T.eq(pnl:find("note-card-fill").props.fill, "#7B9CFF38")
   T.eq(pnl:find("swatch:blue").props.borderWidth, 2, "the current colour is ringed")
   T.truthy(pnl:find("tab:notes"), "the tab bar stays")
+  local back = pnl:find("note-back")
+  T.eq(back.props.paddingH, 8, "Back has 8 px on the left")
+  T.eq(back.children[4].props.width, 4, "and 12 px on the right")
 end)
 
 T.test("open: the right click on the card's button opens the menu, whose Open opens the card", function()
