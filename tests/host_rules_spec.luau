@@ -1765,7 +1765,7 @@ T.test("history: an empty or non-string id and a non-function callback raise", f
   end, "function expected")
 end)
 
-T.test("history: held reads wait for a release and see the history as it is then", function()
+T.test("history: held reads wait for a release and carry the answer of the call", function()
   local h = mk({ a = "" })
   local nc = h:start("a").nc
   listed(h)
@@ -1779,10 +1779,13 @@ T.test("history: held reads wait for a release and see the history as it is then
   end)
   h:drain()
   T.eq({ got, h:heldEntryReads() }, { {}, 2 })
-  h:setHistory({ { id = "p1", text = "locked" } })
+  -- the host looks the entry up right after the calling callback returns, so
+  -- an entry removed, replaced or disabled while the answer waits still arrives
+  h:setHistory({ { id = "p1", text = "replaced" } })
   h:releaseEntryReads(1)
   h:drain()
-  T.eq(got, { { nil, "no such clipboard entry" } })
+  T.eq(got, { { "line one\nline\ttwo\r" } })
+  h:historyDisabled()
   h:releaseEntryReads()
   h:drain()
   T.eq({ got[2], h:heldEntryReads() }, { { "locked" }, 0 })

@@ -984,8 +984,8 @@ function M:heldEntryReads()
 end
 
 -- Delivers the oldest `count` held answers (all by default): each is enqueued
--- like any callback and runs on the next drain, against the history as it is
--- then.
+-- like any callback and runs on the next drain. The answer was fixed at the
+-- call, whatever the history became meanwhile.
 function M:releaseEntryReads(count)
   local n = count or #self.heldReads
   if n > #self.heldReads then
@@ -1018,7 +1018,7 @@ local function historyList(h)
   return out
 end
 
--- The side effect of a read, as the host's main thread answers it
+-- The lookup of a read, as the host's main thread answers it
 -- ([API] script_runtime.cpp:239-262): (text, nil) or (nil, error).
 local function historyAnswer(h, id)
   if h.history.kind ~= "list" then
@@ -1061,11 +1061,13 @@ function M:_historyBindings(rt, hostId)
       if counted then
         rt.fileReads += 1
       end
+      -- the host looks the entry up right after the calling callback returns
+      -- ([API] script_runtime.cpp:239-262); the mailbox only delays the delivery
+      local text, err = historyAnswer(h, id)
       local function deliver()
         if counted then
           rt.fileReads -= 1
         end
-        local text, err = historyAnswer(h, id)
         if text ~= nil then
           cb(text, nil)
         else
