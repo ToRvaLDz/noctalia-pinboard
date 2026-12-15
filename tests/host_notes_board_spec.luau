@@ -202,6 +202,21 @@ T.test("menu: three rows of 28 px with their glyphs, and Delete in the error col
   end
 end)
 
+T.test("menu: it has its own opaque, outlined surface inside the card", function()
+  local h, _, pnl = boot({ card(A) })
+  T.eq(hasKey(pnl, "menu-surface:" .. A), false)
+  pnl:click("menu:" .. A)
+  h:drain()
+  local surface, face = pnl:find("menu-surface:" .. A), pnl:find("face:" .. A)
+  T.eq(surface.props.fill, "surface_container_high")
+  T.eq(surface.props.border, "outline_variant")
+  T.eq(surface.props.borderWidth, 1)
+  T.eq(surface.props.height, 96)
+  T.eq(face.props.paddingH, 4, "the card's colour shows around it")
+  T.eq(face.props.paddingV, 4)
+  T.eq(#surface.children, 2, "the rows and the X")
+end)
+
 T.test("menu: the dots button becomes an X that closes it, and neither has a tooltip", function()
   local h, _, pnl = boot({ card(A), card(B) })
   T.eq(pnl:find("menu:" .. A).props.glyph, "dots-vertical")

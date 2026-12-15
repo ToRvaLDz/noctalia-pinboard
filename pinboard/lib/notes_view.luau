@@ -133,6 +133,9 @@ local MENU_ROWS = {
 }
 local MENU_ROW_HEIGHT = 28
 local MENU_HOVER_FILL = "on_surface/0.12"
+-- The menu's own surface: it leaves MENU_INSET px of the card's colour around
+-- it, and its padding puts the rows and the X where the content and the dots are.
+local MENU_INSET = 4
 
 -- The menu drawn in place of the title and the preview: three rows of 28 px.
 -- A row has a fill only while the pointer is on it (a dropped fill goes back to
@@ -230,10 +233,28 @@ local function menuButton(kit, id, isOpen, h)
   })
 end
 
+-- The open menu: the rows and the X on an opaque, outlined surface, so it reads
+-- as a popup and not as part of the card.
+local function menuSurface(kit, id, hovered, h)
+  return kit.ui.row({
+    key = "menu-surface:" .. id,
+    flexGrow = 1,
+    height = M.CARD_HEIGHT - 2 * MENU_INSET,
+    radius = 8,
+    fill = "surface_container_high",
+    border = "outline_variant",
+    borderWidth = 1,
+    paddingH = CARD_PAD_H - MENU_INSET,
+    paddingV = CARD_PAD_V - MENU_INSET,
+    gap = 4,
+    align = "start",
+  }, { menuColumn(kit, id, hovered, h), menuButton(kit, id, true, h) })
+end
+
 -- One NoteCard: a drop zone (the surface), the colour layer, the content and the
--- dots or X button. The content is the drag source with the title and the preview,
--- or, while the card's menu is open, the three menu rows (and the face is no
--- longer a click target, so the padding does not open the card). The drag
+-- dots button. The content is the drag source with the title and the preview.
+-- While the card's menu is open the menu's surface replaces both (and the face
+-- is no longer a click target, so the padding does not open the card). The drag
 -- source covers its whole area with its own input, so the button is its
 -- sibling, as in the Fissati row. The drop zone stays either way.
 -- h: { open(id), menuOpen(id), menuClose(), action(name, id),
@@ -243,7 +264,8 @@ local function card(kit, note, h, menu)
   local id = note.id
   local isOpen = menu ~= nil and menu.id == id
   local fill = kit.notes.colorHex(note.color) .. kit.notes.FILL_ALPHA
-  local content = isOpen and menuColumn(kit, id, menu.hover, h) or summaryColumn(kit, note, h)
+  local children = isOpen and { menuSurface(kit, id, menu.hover, h) }
+    or { summaryColumn(kit, note, h), menuButton(kit, id, false, h) }
   return ui.dropZone({
     key = "drop:" .. id,
     flexGrow = 1,
@@ -261,14 +283,14 @@ local function card(kit, note, h, menu)
       height = M.CARD_HEIGHT,
       radius = 10,
       fill = fill,
-      paddingH = CARD_PAD_H,
-      paddingV = CARD_PAD_V,
+      paddingH = isOpen and MENU_INSET or CARD_PAD_H,
+      paddingV = isOpen and MENU_INSET or CARD_PAD_V,
       gap = 4,
       align = "start",
       onClick = (not isOpen) and function()
         h.open(id)
       end or nil,
-    }, { content, menuButton(kit, id, isOpen, h) }),
+    }, children),
   })
 end
 
