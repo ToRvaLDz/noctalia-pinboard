@@ -395,9 +395,50 @@ local function noteMoveJob(cmd)
   end
 end
 
--- Writes `cards` to the export folder and reports it. A relative folder is
--- refused: the host's working directory is not the user's.
-local function exportCards(cards)
+-- The host gives one callback 25 ms of thread CPU (luau_host.cpp:4009-4015,
+-- script_runtime.cpp:54), and 300 cards cost 12 to 14 ms in native file calls
+-- alone. An export therefore writes EXPORT_SLICE_CARDS cards per callback and
+-- continues in a fresh one. The service sets a private state key and watches
+-- it itself: state.set notifies every watcher of the plugin, the setter's own
+-- runtime included, and never skips an equal value
+-- (plugin_state_store.cpp:12-30; luau_host.cpp:3260-3262 stateSet), each
+-- notification is one event in the runtime's FIFO mailbox
+-- (script_runtime.cpp:639-646, 717-760), and each event runs under its own
+-- kCallBudget (script_runtime.cpp:639-646; luau_host.cpp:3500-3520, 4009-4015).
+-- A command queued meanwhile waits in `queue` until the job is done. The one
+-- continuation in flight is `exportStep`, consumed by whoever runs first: the
+-- watcher, or update() when the mailbox dropped the event
+-- (script_runtime.cpp:509-528).
+local EXPORT_SLICE_CARDS = 50
+local EXPORT_STEP_KEY = "pinboard.export_step"
+local exportStep = nil
+local exportKicks = 0
+
+local function runExportStep()
+  local step = exportStep
+  exportStep = nil
+  if step ~= nil then
+    step()
+  end
+end
+
+noctalia.state.watch(EXPORT_STEP_KEY, runExportStep)
+
+-- Ends the export of `batch`: one notification with the total, and the failure.
+local function reportExport(batch, configured)
+  if #batch.names > 0 then
+    noctalia.notify(noctalia.tr("notify.title"), noctalia.trp("notify.notes_exported", #batch.names, { dir = configured }))
+  end
+  if batch.failed > 0 then
+    notify("notify.notes_export_failed", { dir = configured }, true)
+  end
+end
+
+-- Writes `cards` to the export folder and reports it, EXPORT_SLICE_CARDS per
+-- callback, then ends the job. The cards are copied now: the ones exported are
+-- those present at the start. A relative folder is refused: the host's working
+-- directory is not the user's.
+local function exportCards(ctx, cards)
   local configured = noctalia.getConfig("export_dir")
   if type(configured) ~= "string" or configured == "" then
     configured = DEFAULT_EXPORT_DIR
@@ -407,20 +448,26 @@ local function exportCards(cards)
   for i, card in ipairs(cards) do
     items[i] = { title = card.title, body = card.body, fallback = "Untitled" }
   end
-  local result, err = nil, "the export folder is not an absolute path"
+  local batch, err = nil, "the export folder is not an absolute path"
   if dir:sub(1, 1) == "/" then
-    result, err = export.writeAll(noctalia, dir, items)
+    batch, err = export.begin(noctalia, dir, items)
   end
-  if result == nil then
+  if batch == nil then
     noctalia.log("export failed: " .. tostring(err))
-    return notify("notify.notes_export_failed", { dir = configured }, true)
-  end
-  if #result.names > 0 then
-    noctalia.notify(noctalia.tr("notify.title"), noctalia.trp("notify.notes_exported", #result.names, { dir = configured }))
-  end
-  if result.failed > 0 then
     notify("notify.notes_export_failed", { dir = configured }, true)
+    return ctx.done()
   end
+  local slice
+  slice = ctx.guard(function()
+    if batch:step(EXPORT_SLICE_CARDS) then
+      reportExport(batch, configured)
+      return ctx.done()
+    end
+    exportStep = slice
+    exportKicks += 1
+    noctalia.state.set(EXPORT_STEP_KEY, { n = exportKicks })
+  end)
+  slice()
 end
 
 local function noteExportJob(id)
@@ -428,10 +475,9 @@ local function noteExportJob(id)
     local card = notesStore:get(id)
     if card == nil then
       noctalia.log("note-export: unknown id " .. id)
-    else
-      exportCards({ card })
+      return ctx.done()
     end
-    ctx.done()
+    exportCards(ctx, { card })
   end
 end
 
@@ -440,10 +486,9 @@ local function noteExportAllJob()
     local cards = notesStore:ordered()
     if #cards == 0 then
       noctalia.log("note-export-all: no NoteCards")
-    else
-      exportCards(cards)
+      return ctx.done()
     end
-    ctx.done()
+    exportCards(ctx, cards)
   end
 end
 
@@ -566,6 +611,7 @@ end
 
 function update()
   queue:expire()
+  runExportStep()
 end
 
 function onIpc(event, payload)
