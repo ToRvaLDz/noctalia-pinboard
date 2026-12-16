@@ -10,10 +10,8 @@ persistent list, and adds simple coloured notes next to it.
 | ID | `torvaldz/pinboard` |
 | Entries | Bar widget: `widget`; panel: `panel`; shortcut: `tile`; service: `service` |
 
-Two names appear in the interface:
-
-- **Fissati**: the pinned clipboard items, text or image (Italian for "pinned").
-- **NoteCard**: a note with a title, a text and one of six colours.
+A **pinned item** is a text or an image saved from the clipboard. A **NoteCard** is a note with a title, a text and
+one of six colours.
 
 ## Requirements
 
@@ -29,7 +27,7 @@ Enable the plugin, then use any of its entries:
 
 - **Bar widget** (`torvaldz/pinboard:widget`): add it to a bar in Settings. Left click opens the panel, right click
   pins the clipboard.
-- **Shortcut** (`torvaldz/pinboard:tile`): add it under Home Shortcuts in Settings. It opens the panel on the Fissati
+- **Shortcut** (`torvaldz/pinboard:tile`): add it under Home Shortcuts in Settings. It opens the panel on the Pinned
   tab.
 - **Panel** (`torvaldz/pinboard:panel`): open it with the command below, for example from a key binding.
 
@@ -39,7 +37,7 @@ noctalia msg panel-toggle torvaldz/pinboard:panel
 
 The `service` entry runs in the background and needs no setup.
 
-### Fissati tab
+### Pinned tab
 
 - Press **Pin current clipboard** to save what you copied last. Pinning the same content again moves it to the top.
 - Click an item to copy it back and close the panel.
@@ -47,7 +45,7 @@ The `service` entry runs in the background and needs no setup.
 - Delete an item with the trash button. The notification has an **Undo** button.
 - Search looks in the full text of every item. It ignores case for unaccented letters only, and hides images.
 
-### Note tab
+### Notes tab
 
 - Press **New** to write a NoteCard. It is saved while you type.
 - Click a card to open it, or drag it to another position.
@@ -66,7 +64,7 @@ panel, and everything else works the same.
 | --- | --- | --- | --- |
 | `max_image_mb` | `int` | `10` | Largest image that can be pinned, in MiB, from 1 to 100. |
 | `export_dir` | `folder` | `~/Documents/Pinboard` | Folder for exported NoteCards. It is created at the first export. |
-| `show_count` | `bool` | `false` | Bar widget setting: shows the number of Fissati next to the icon. Nothing is shown when there are none. |
+| `show_count` | `bool` | `false` | Bar widget setting: shows the number of pinned items next to the icon. Nothing is shown when there are none. |
 
 ## IPC
 
@@ -80,7 +78,7 @@ noctalia msg plugin torvaldz/pinboard:service all note-from-selection
 # Export every NoteCard to the export folder
 noctalia msg plugin torvaldz/pinboard:service all note-export-all
 
-# Write the ids of the Fissati and of the NoteCards to the Noctalia log
+# Write the ids of the pinned items and of the NoteCards to the Noctalia log
 noctalia msg plugin torvaldz/pinboard:service all dump
 ```
 
@@ -122,7 +120,7 @@ Pinning an entry of the clipboard history copies its text out of Noctalia's own 
 
 | Path in the data folder | Content |
 | --- | --- |
-| `pins.json` | The list of Fissati, with a short summary of each text. |
+| `pins.json` | The list of pinned items, with a short summary of each text. |
 | `texts/` | One plain text file for each text. |
 | `images/` | The pinned images. |
 | `notes/`, `notes-order.json` | The NoteCards and their order. |
@@ -138,6 +136,6 @@ Pinboard makes no backups. To make one, copy the whole data folder while the plu
 
 ### Limits
 
-- 150 Fissati, and 1 MiB for each text.
+- 150 pinned items, and 1 MiB for each text.
 - 150 NoteCards, with 4 KiB of text each.
 - 256 bytes for the search text.
