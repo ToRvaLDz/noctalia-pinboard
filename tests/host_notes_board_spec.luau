@@ -1,5 +1,5 @@
 --!nonstrict
--- The Bacheca of the Note tab against the real service through the fake host:
+-- The notes board of the Notes tab against the real service through the fake host:
 -- columns, the card, the header and the limit, the empty, loading and blocked
 -- states, the card menu, drag and drop, long grids, and the props the host knows.
 -- Run it through tests/run.sh, which hands the entry sources in.
@@ -18,7 +18,7 @@ local bodyKey = X.bodyKey
 local A, B = Fixture.A, Fixture.B
 local SAVE_KEY, CMD_KEY = Fixture.SAVE_KEY, Fixture.CMD_KEY
 
--- The Bacheca ---------------------------------------------------------------
+-- The notes board ---------------------------------------------------------------
 
 T.test("grid: three columns without a history column, a short last row is filled", function()
   local _, _, pnl = boot(many(7))
@@ -366,7 +366,7 @@ T.test("menu: opening a card that turns out to be gone leaves no menu open", fun
   pnl:_runOne()
   pnl.nc.state.set(CMD_KEY, { action = "note-delete", id = A, seq = 99, src = "other" })
   h:drain()
-  T.eq(pnl:find("note-card"), nil, "the Bacheca stays")
+  T.eq(pnl:find("note-card"), nil, "the notes board stays")
   T.eq(menuIsOpen(pnl, B), false)
 end)
 
@@ -386,7 +386,7 @@ T.test("menu: a New that is refused leaves no menu open", function()
   })
   pnl:click("note-new")
   h:drain()
-  T.eq(pnl:find("note-card"), nil, "the Bacheca stays")
+  T.eq(pnl:find("note-card"), nil, "the notes board stays")
   T.eq(menuIsOpen(pnl, first), false)
 end)
 
@@ -454,9 +454,9 @@ end)
 
 -- Props -----------------------------------------------------------------------
 
-T.test("props: every node of every Note screen uses props the host knows", function()
+T.test("props: every node of every Notes screen uses props the host knows", function()
   local h, _, pnl = boot({ card(A), card(B, { title = "" }) })
-  T.eq(FakeUi.unknownProps(pnl.ui), {}, "the Bacheca")
+  T.eq(FakeUi.unknownProps(pnl.ui), {}, "the notes board")
   pnl:click("card:" .. A)
   pnl:_runOne()
   T.eq(FakeUi.unknownProps(pnl.ui), {}, "loading")

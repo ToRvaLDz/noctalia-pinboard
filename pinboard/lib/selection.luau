@@ -1,7 +1,7 @@
 --!nonstrict
--- Selezione job: reads the primary selection through wl-paste and creates one
--- NoteCard from it, at the top of the Bacheca. Runs inside a queue job (ctx);
--- the async callback goes through ctx.guard and every exit path ends in
+-- Primary selection job: reads the primary selection through wl-paste and
+-- creates one NoteCard from it, at the top of the notes board. Runs inside a
+-- queue job (ctx); the async callback goes through ctx.guard and every exit path ends in
 -- ctx.done().
 -- d: nc, notesStore, notes, pins, rand, notify(key, subst, isError),
 --    publishNotes().
@@ -123,7 +123,7 @@ local function onResult(ctx, d, result)
 end
 
 function M.run(ctx, d)
-  -- No clipboardText() fallback: that is the Appunto, not the Selezione.
+  -- No clipboardText() fallback: that is the clipboard, not the primary selection.
   if not d.nc.commandExists("wl-paste") then
     d.notify("notify.selection_no_wl_paste", nil, false)
     return ctx.done()

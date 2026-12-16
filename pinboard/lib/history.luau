@@ -6,7 +6,7 @@
 --
 -- An entry is what noctalia.clipboardHistory() returns: { id, mimeType,
 -- preview, byteSize, capturedAtMs, isImage, pinned }. `pinned` is Noctalia's
--- own lock (Bloccata), not a Fissato. The preview is metadata of at most 200
+-- own lock, not Pinboard's pin. The preview is metadata of at most 200
 -- bytes with line breaks already turned into spaces (clipboard_service.cpp
 -- buildTextPreview), so no pattern work is done per row: pattern functions are
 -- what costs CPU inside the host's 25 ms callback budget.
@@ -24,9 +24,9 @@ local ELLIPSIS = "…"
 -- FF, NEL (U+0085), U+2028 and U+2029, the ones view.flatPreview folds too.
 local LINE_BREAKS = { "\v", "\f", "\u{85}", "\u{2028}", "\u{2029}" }
 
--- The first MAX_ROWS entries exactly as the API gave them (Bloccata entries
+-- The first MAX_ROWS entries exactly as the API gave them (locked entries
 -- stay on top because the API puts them there, never by a sort here).
--- recentHidden: every shown row is Bloccata and unlocked entries are among the
+-- recentHidden: every shown row is locked and unlocked entries are among the
 -- hidden ones, so the user would not see their recent copies at all.
 function M.select(list)
   local rows, hidden = {}, 0

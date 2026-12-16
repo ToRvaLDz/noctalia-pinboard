@@ -43,7 +43,7 @@ local function pinsPath(h)
   return h.dataDir .. "/pins.json"
 end
 
--- The stored Fissati (pins.json, never the snapshot), top first.
+-- The stored pinned items (pins.json, never the snapshot), top first.
 local function stored(h, svc)
   local list = pins.decode(svc.nc.json.decode(h:file(pinsPath(h))))
   return list
@@ -60,24 +60,24 @@ end
 for _, route in ipairs(ROUTE_NAMES) do
   local send = ROUTES[route]
 
-  T.test(route .. ": a text entry becomes the top Fissato, and repeating it moves the same one", function()
+  T.test(route .. ": a text entry becomes the top pinned item, and repeating it moves the same one", function()
     local h, svc = boot({ FakeHost.textPin(A, "older") })
     h:setHistory({ { id = "e1", text = "from history\nline 2" }, { id = "e2", text = "second" } })
     send(h, svc, "pin-history", "e1")
     local list = stored(h, svc)
     T.eq(h:storedTexts(), { "from history\nline 2", "older" })
     local first = list[1].id
-    T.truthy(first ~= "e1" and pins.isValidId(first), "the Fissato has its own id")
+    T.truthy(first ~= "e1" and pins.isValidId(first), "the pinned item has its own id")
     send(h, svc, "pin-history", "e2")
     T.eq(h:storedTexts(), { "second", "from history\nline 2", "older" })
     send(h, svc, "pin-history", "e1")
     local again = stored(h, svc)
     T.eq(h:storedTexts(), { "from history\nline 2", "second", "older" })
-    T.eq(again[1].id, first, "the same Fissato, not a copy")
+    T.eq(again[1].id, first, "the same pinned item, not a copy")
     T.eq(#h.notes, 0, "no success notification")
   end)
 
-  T.test(route .. ": the Fissato stays after the entry is gone from the history", function()
+  T.test(route .. ": the pinned item stays after the entry is gone from the history", function()
     local h, svc = boot({})
     h:setHistory({ { id = "e1", text = "keep me" } })
     send(h, svc, "pin-history", "e1")

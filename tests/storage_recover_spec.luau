@@ -407,7 +407,7 @@ T.test("a migration does not replace a pins.json.v1 that holds other texts", fun
   T.eq({ nc.fs[V1_KEPT], F.storedIds(nc) }, { "an earlier store", { C, A } })
 end)
 
-T.test("a Fissato deleted on purpose after a healthy migration leaves nothing on disk", function()
+T.test("a pinned item deleted on purpose after a healthy migration leaves nothing on disk", function()
   local nc = F.legacy({ F.text(A, "alpha"), F.text(B, "bravo") })
   F.delete(F.start(nc), B)
   F.start(nc)

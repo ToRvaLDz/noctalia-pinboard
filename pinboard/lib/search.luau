@@ -1,5 +1,5 @@
 --!nonstrict
--- The search over the full texts of the Fissati, run by the Servizio outside
+-- The search over the full texts of the pinned items, run by the service outside
 -- the job queue: one text per host callback and one read in flight, whatever
 -- the number of requests, because the host allows 4 pending reads for the whole
 -- service. A run belongs to one request over one list: a newer request or a

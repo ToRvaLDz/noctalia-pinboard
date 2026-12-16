@@ -485,7 +485,7 @@ local function filled(count)
   return d, nc, st
 end
 
-T.test("limit: the 150th Fissato is stored, a 151st text is refused with a message", function()
+T.test("limit: the 150th pinned item is stored, a 151st text is refused with a message", function()
   local d, nc, st = filled(149)
   nc.payload = "new 150"
   pin(d)
@@ -577,7 +577,7 @@ local function assertEntryClean(d, nc, st, key)
   T.truthy(nextRan, "the next job runs")
 end
 
-T.test("a history text entry is pinned as an independent Fissato and published once", function()
+T.test("a history text entry is pinned as an independent pinned item and published once", function()
   local d, nc, st = host({ wlPaste = false })
   history(nc, { [ENTRY] = "from history\nline 2" })
   pinEntry(d, ENTRY)
@@ -588,7 +588,7 @@ T.test("a history text entry is pinned as an independent Fissato and published o
   T.eq(pins.decode(nc.json.decode(nc.fs[D .. "/pins.json"])), st.list)
 end)
 
-T.test("a history entry whose text is already pinned moves that Fissato to the top", function()
+T.test("a history entry whose text is already pinned moves that pinned item to the top", function()
   local d, nc, st = host({ wlPaste = false })
   history(nc, { [ENTRY] = "same", other = "other" })
   pinEntry(d, ENTRY)
@@ -663,7 +663,7 @@ T.test("a history text follows the same empty, size and UTF-8 rules", function()
   T.eq(#st.list, 1, "exactly 1 MiB is accepted")
 end)
 
-T.test("the native id is used for the read only: never as the Fissato id or in a path", function()
+T.test("the native id is used for the read only: never as the pinned item id or in a path", function()
   local native = ID1 -- a native id that also passes isValidId
   local d, nc, st = host({ wlPaste = false })
   history(nc, { [native] = "text" })
@@ -671,7 +671,7 @@ T.test("the native id is used for the read only: never as the Fissato id or in a
     return 0xab
   end
   pinEntry(d, native)
-  T.truthy(st.list[1].id ~= native, "the Fissato gets its own id")
+  T.truthy(st.list[1].id ~= native, "the pinned item gets its own id")
   T.eq(st.list[1].id, "19b1bebd900-000000ab")
   for path in pairs(nc.fs) do
     T.falsy(path:find(native, 1, true), path)

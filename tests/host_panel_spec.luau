@@ -417,7 +417,7 @@ end)
 
 -- Tab hand-off ------------------------------------------------------------
 
-T.test("the open_tab state key opens the Note tab and is cleared", function()
+T.test("the open_tab state key opens the Notes tab and is cleared", function()
   local h, _, pnl = boot({ text(A) })
   pnl.nc.state.set("pinboard.open_tab", "notes")
   pnl:open()

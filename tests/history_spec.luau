@@ -62,7 +62,7 @@ T.test("select cuts at 50 rows and counts the rest", function()
   T.eq(history.select(many("r", 120)).hidden, 70)
 end)
 
-T.test("60 Bloccata and 10 recent entries show the first 50 Bloccata ones and report the hidden recent copies", function()
+T.test("60 locked and 10 recent entries show the first 50 locked ones and report the hidden recent copies", function()
   local list = concat(many("p", 60, { pinned = true }), many("r", 10))
   local sel = history.select(list)
   T.eq(#sel.rows, 50)
@@ -71,11 +71,11 @@ T.test("60 Bloccata and 10 recent entries show the first 50 Bloccata ones and re
   T.eq({ sel.hidden, sel.recentHidden }, { 20, true })
 end)
 
-T.test("recentHidden needs every shown row Bloccata and an unlocked entry among the hidden ones", function()
-  -- 50 Bloccata shown, only Bloccata hidden: no recent copy is lost
+T.test("recentHidden needs every shown row locked and an unlocked entry among the hidden ones", function()
+  -- 50 locked shown, only locked hidden: no recent copy is lost
   local onlyLocked = history.select(many("p", 53, { pinned = true }))
   T.eq({ onlyLocked.hidden, onlyLocked.recentHidden }, { 3, false })
-  -- 50 Bloccata shown, one recent copy hidden
+  -- 50 locked shown, one recent copy hidden
   local lost = history.select(concat(many("p", 50, { pinned = true }), many("r", 1)))
   T.eq({ lost.hidden, lost.recentHidden }, { 1, true })
   -- a recent copy is shown: nothing to report

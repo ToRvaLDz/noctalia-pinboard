@@ -1,6 +1,6 @@
 --!nonstrict
 -- Pinboard panel: one wide attached panel. An optional history column (the
--- clipboard history of Noctalia) sits on the left and the tabs (Fissati, Note)
+-- clipboard history of Noctalia) sits on the left and the tabs (Pinned, Notes)
 -- take the rest, the whole content width when there is no column.
 --
 -- The panel is a thin client of the service: it reads the published snapshot
@@ -181,18 +181,18 @@ local function entrySize(id)
   return nil
 end
 
--- The pin button: send the id and wait for the Servizio's next snapshot.
+-- The pin button: send the id and wait for the service's next snapshot.
 pinEntry = function(id)
   pendingPin = { id = id, rev = snapshotRev(), size = entrySize(id), expires = noctalia.nowMs() + PIN_WAIT_MS }
   sendCmd("pin-history", id)
 end
 
--- Did the Servizio pin it? A pin that succeeds publishes once and leaves its
--- text on top (a new Fissato, or the same text moved up or already
+-- Did the service pin it? A pin that succeeds publishes once and leaves its
+-- text on top (a new pinned item, or the same text moved up or already
 -- there), and a failed one publishes nothing, so the first snapshot after the
--- command whose top Fissato is a text of the entry's size is that pin. Another
--- change can publish first (a delete, a move): it is not taken for the pin
--- unless its top Fissato is a text of the same size.
+-- command whose top pinned item is a text of the entry's size is that pin.
+-- Another change can publish first (a delete, a move): it is not taken for the pin
+-- unless its top pinned item is a text of the same size.
 local function pinSeen(pending)
   if snapshotRev() <= pending.rev then
     return false
@@ -256,7 +256,7 @@ local function isReady()
   return type(snapshot) == "table" and snapshot.ready == true
 end
 
--- The Servizio could not read the Fissati: it lists none and saves none.
+-- The service could not read the pinned items: it lists none and saves none.
 local function isBlocked()
   return isReady() and snapshot.blocked == true
 end
@@ -317,7 +317,7 @@ local function visiblePins()
   return out
 end
 
--- Centered message used by the loading, empty, no-match and Note states.
+-- Centered message used by the loading, empty, no-match and Notes states.
 -- hintWidth caps the hint's width (420 when not given).
 local function stateBlock(glyph, glyphSize, glyphColor, title, hint, hintWidth)
   local body = {
@@ -556,7 +556,7 @@ local function pinList(list, draggable)
 end
 
 -- Nothing to list: the query is too long, some texts were not searched, or no
--- Fissato matches.
+-- pinned item matches.
 local function noRows()
   if found.tooLong then
     return stateBlock("search", 40, "on_surface_variant/0.6", tr("panel.query_too_long"))

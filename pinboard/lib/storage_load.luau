@@ -1,5 +1,5 @@
 --!nonstrict
--- The load of the Fissati store (lib/storage.luau, which injects this module):
+-- The load of the pinned item store (lib/storage.luau, which injects this module):
 -- from what is on disk to a list in memory and a pins.json that agree.
 -- The stages run in this order, each in a callback of its own, and each can be
 -- repeated after a crash at any point:
@@ -213,7 +213,7 @@ end
 -- pins.json.v1 goes away at the first load that finds every listed text equal
 -- to the one it holds. A text file never changes, so a difference is damage and
 -- the original is written again. Only pins of the index are looked at: the text
--- of a Fissato deleted since the migration does not come back.
+-- of a pinned item deleted since the migration does not come back.
 function M.checkLegacy(st, s)
   if s.original ~= nil or st:isMissing(st.LEGACY_COPY) then
     return M.adoptOrphans(st, s)

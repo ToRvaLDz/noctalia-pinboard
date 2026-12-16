@@ -1,5 +1,5 @@
 --!nonstrict
--- Shared by the Note tab host specs: the entries (service, panel, a probe that
+-- Shared by the Notes tab host specs: the entries (service, panel, a probe that
 -- logs what the panel writes), a booted host with cards on disk, and small
 -- readers of what the panel and the service published.
 local FakeHost = require("./fake_host")
@@ -62,7 +62,7 @@ local function entries(panelSrc)
 end
 
 -- Service, panel and a probe runtime that logs the writes of the panel in the
--- order they were made. The panel is open on the Note tab.
+-- order they were made. The panel is open on the Notes tab.
 local function boot(list, prepare, panelSrc)
   local h = FakeHost.new(entries(panelSrc))
   if list ~= nil then

@@ -1,6 +1,6 @@
 --!nonstrict
--- The Note tab of the panel: the Bacheca of NoteCards and the edit view. It is
--- a thin client of the service: it reads pinboard.notes (summaries) and
+-- The Notes tab of the panel: the notes board of NoteCards and the edit
+-- view. It is a thin client of the service: it reads pinboard.notes (summaries) and
 -- pinboard.note_body (one body, on demand), and writes pinboard.note_save (the
 -- autosave) and note-* commands on pinboard.cmd.
 --
@@ -112,7 +112,7 @@ function M.new(deps)
     syncTicks()
   end
 
-  -- Back to the Bacheca: the way out of the edit view, with a pending change
+  -- Back to the notes board: the way out of the edit view, with a pending change
   -- sent first. No render: the callers render, or the panel is closing.
   function tab.leave()
     flush()
@@ -174,7 +174,7 @@ function M.new(deps)
     deps.render()
   end
 
-  -- A published card that was open and is gone: the Bacheca again, with no
+  -- A published card that was open and is gone: the notes board again, with no
   -- send (the card was deleted, a save would only be rejected).
   local function dropEdit()
     edit = nil

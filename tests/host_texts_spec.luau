@@ -1,5 +1,5 @@
 --!nonstrict
--- The whole texts of the Fissati through the real service: copied byte for
+-- The whole texts of the pinned items through the real service: copied byte for
 -- byte, never in the snapshot, and at most one of them read or written in one
 -- host callback. Run it through tests/run.sh, which hands the entry sources in.
 local T = require("./assert")
@@ -59,7 +59,7 @@ T.test("copy: a text file changed by hand or gone is an error, not a wrong copy"
   T.eq({ #h.copies, h.notes[1].body }, { 0, "notify.copy_failed" })
 end)
 
-T.test("delete: a Fissato whose file is gone goes at once, without an Undo that could not work", function()
+T.test("delete: a pinned item whose file is gone goes at once, without an Undo that could not work", function()
   local h, svc = boot({ text(A, "a"), text(B, "b") })
   h.nc.fs[textFile(h, A)] = nil
   svc:ipc("delete", A)

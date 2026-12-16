@@ -163,7 +163,7 @@ T.test("rows follow the API order, and the column is 300 px beside the tabs", fu
   T.eq(shownIds(pnl), { "p1", "e1", "e2" })
   T.eq(panes(pnl)[1].props.width, 300)
   T.truthy(panes(pnl)[2].props.flexGrow, "the tabs take the rest")
-  T.truthy(pnl:find("tab-pins"), "the Fissati tab is beside it")
+  T.truthy(pnl:find("tab-pins"), "the Pinned tab is beside it")
 end)
 
 T.test("a text row: a two-line preview, the time, a click to copy and a pin button with its tooltip", function()
@@ -183,7 +183,7 @@ T.test("a text row: a two-line preview, the time, a click to copy and a pin butt
   T.eq(pnl:find("hlock:e1"), nil, "no lock on a recent copy")
 end)
 
-T.test("a Bloccata row has a lock glyph with its tooltip, in the same row", function()
+T.test("a locked row has a lock glyph with its tooltip, in the same row", function()
   local _, _, pnl = bootOpen(function(host)
     host:setHistory({ text("p1", "keep", { pinned = true }), text("e1") })
   end)
@@ -242,7 +242,7 @@ T.test("a history over 50 entries shows the first 50 and counts the rest, one or
   T.eq(exact:find("h-footer"), nil, "nothing hidden, no footer")
 end)
 
-T.test("50 or more Bloccata entries keep the API order and say recent copies are not shown", function()
+T.test("50 or more locked entries keep the API order and say recent copies are not shown", function()
   local _, _, pnl = bootOpen(function(host)
     host:setHistory(concat(many("p", 60, { pinned = true }), many("r", 5)))
   end)
@@ -412,7 +412,7 @@ T.test("a row click copies the full text, not the preview, then closes the panel
   T.eq(#h.notes, 0)
 end)
 
-T.test("a click on the lock of a Bloccata row copies too", function()
+T.test("a click on the lock of a locked row copies too", function()
   local h, _, pnl = bootOpen(function(host)
     host:setHistory({ text("p1", "locked text", { pinned = true }) })
   end)
@@ -529,7 +529,7 @@ local function isChecked(pnl, id)
   return node ~= nil and node.type == "row" and node.children[1].props.name == "check"
 end
 
-T.test("the pin button sends pin-history with the entry id only, and the Fissato is the full text", function()
+T.test("the pin button sends pin-history with the entry id only, and the pinned item is the full text", function()
   local h, svc, pnl = bootOpen(function(host)
     host:setHistory({ text("e1", LONG), text("e2", "other") })
   end, { FakeHost.textPin(A, "older") })
@@ -541,7 +541,7 @@ T.test("the pin button sends pin-history with the entry id only, and the Fissato
   T.eq(#h.notes, 0)
 end)
 
-T.test("check: shown once the Servizio pinned, only on that button, and gone after about a second", function()
+T.test("check: shown once the service pinned, only on that button, and gone after about a second", function()
   local h, _, pnl = bootOpen(function(host)
     host:setHistory({ text("e1", "alpha"), text("e2", "beta") })
   end)
@@ -580,7 +580,7 @@ T.test("check: another publish while a pin fails is not taken for the pin", func
   svc:ipc("delete", B) -- a snapshot with a newer rev, queued behind the failing pin
   h:drain()
   T.eq(h:snapshot().count, 1, "the other publish happened")
-  T.eq(pnl:find("hpin:e1").type, "button", "its top Fissato is not the entry's text")
+  T.eq(pnl:find("hpin:e1").type, "button", "its top pinned item is not the entry's text")
 end)
 
 T.test("check: a pin that never answers is forgotten after a few seconds", function()
@@ -590,12 +590,12 @@ T.test("check: a pin that never answers is forgotten after a few seconds", funct
   pnl:click("hpin:e1")
   h:drain()
   h:advance(6000)
-  svc:ipc("delete", B) -- a later publish whose top Fissato has the entry's size
+  svc:ipc("delete", B) -- a later publish whose top pinned item has the entry's size
   h:drain()
   T.eq(pnl:find("hpin:e1").type, "button")
 end)
 
-T.test("check: an entry that is already the top Fissato still shows it, and nothing is stored twice", function()
+T.test("check: an entry that is already the top pinned item still shows it, and nothing is stored twice", function()
   local h, svc, pnl = bootOpen(function(host)
     host:setHistory({ text("e1", "same text") })
   end, { FakeHost.textPin(A, "same text"), FakeHost.textPin(B, "other") })
@@ -619,7 +619,7 @@ T.test("check: closing drops a pin that was waiting, and a reopened panel shows 
   T.eq(FakeUi.unknownProps(pnl.ui), {})
 end)
 
--- With the Note tab open and a NoteCard being edited
+-- With the Notes tab open and a NoteCard being edited
 
 T.test("pinning beside an open NoteCard works, shows the check and loses no typed text", function()
   local X = Fixture.new(ENTRIES)

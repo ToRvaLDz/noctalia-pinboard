@@ -1,5 +1,5 @@
 --!nonstrict
--- The node trees of the Note tab: the Bacheca (header, grid of NoteCards,
+-- The node trees of the Notes tab: the notes board (header, grid of NoteCards,
 -- empty and error states) and the edit view. Pure: it builds tables from a
 -- model and handlers and touches no host state; `kit` carries the host's `ui`
 -- constructors, the translators and the pure libs.
@@ -8,7 +8,7 @@
 -- is a layer: the preset hex with alpha over a surface_container node, because
 -- the host paints one fill per node and a "/alpha" suffix only works on roles.
 -- ui.button has no fill, radius or border props, so the header buttons are rows
--- (as the Fissati tab's pin button is); only the card's dots and X are real
+-- (as the Pinned tab's pin button is); only the card's dots and X are real
 -- ui.buttons. The card's menu is drawn inside the card: three rows replace its
 -- title and preview.
 local M = {}
@@ -256,7 +256,7 @@ end
 -- While the card's menu is open the menu's surface replaces both (and the face
 -- is no longer a click target, so the padding does not open the card). The drag
 -- source covers its whole area with its own input, so the button is its
--- sibling, as in the Fissati row. The drop zone stays either way.
+-- sibling, as in the Pinned tab row. The drop zone stays either way.
 -- h: { open(id), menuOpen(id), menuClose(), action(name, id),
 --      hover(id, name, state), drop(payload, id) }; menu: { id, hover } or nil.
 local function card(kit, note, h, menu)

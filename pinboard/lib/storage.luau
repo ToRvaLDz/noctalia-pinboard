@@ -1,5 +1,5 @@
 --!nonstrict
--- Durable store of the Fissati under the plugin data dir:
+-- Durable store of the pinned items under the plugin data dir:
 --   pins.json         the index, version 2: one record per pin, top first
 --   texts/<id>.txt    the exact bytes of a text, never changed once written
 --   images/<id>.<ext> an image
@@ -125,8 +125,8 @@ function M:write(list)
 end
 
 -- After pins.json was damaged or gone, an image without a record is maybe a
--- Fissato, and so is a file in trash/ that no delete of this process put there.
--- A new pins.json would look healthy, and the next start would delete them, so
+-- pinned item, and so is a file in trash/ that no delete of this process put
+-- there. A new pins.json would look healthy, and the next start would delete them, so
 -- they move to recovered/ before it is written. Until that save pins.json still
 -- is as it was, so a crash repeats this. (An orphan in texts/ is adopted or left
 -- alone, never deleted.)

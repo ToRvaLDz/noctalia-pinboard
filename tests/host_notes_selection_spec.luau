@@ -1,6 +1,6 @@
 --!nonstrict
 -- note-from-selection of the real pinboard/service.luau against the fake host:
--- the one command run, the card at the top of the Bacheca, every refusal, the
+-- the one command run, the card at the top of the notes board, every refusal, the
 -- queue order and an open draft. Run it through tests/run.sh, which hands the
 -- entry sources in.
 local T = require("./assert")
@@ -89,7 +89,7 @@ local function rev(h, key)
   return Json.decode(h.state[key]).rev
 end
 
--- The first card of the Bacheca, as stored on disk.
+-- The first card of the notes board, as stored on disk.
 local function top(h)
   local id = orderIds(h)[1]
   return id, stored(h, id)

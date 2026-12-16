@@ -1,5 +1,5 @@
 --!nonstrict
--- The edit view of the Note tab against the real service through the fake host:
+-- The edit view of the Notes tab against the real service through the fake host:
 -- opening a card and the answers, New, the autosave timing, every way out, the
 -- colour presets and the caps. Run it through tests/run.sh, which hands the
 -- entry sources in.
@@ -79,7 +79,7 @@ T.test("open: an answer that is not for the panel's latest request seeds nothing
   T.eq(pnl:find(bodyKey(pnl)).props.value, "body " .. A)
 end)
 
-T.test("open: a card deleted elsewhere is answered missing and the Bacheca stays", function()
+T.test("open: a card deleted elsewhere is answered missing and the notes board stays", function()
   local h, _, pnl = boot({ card(A), card(B) })
   pnl:click("card:" .. A)
   pnl:_runOne()
@@ -91,7 +91,7 @@ T.test("open: a card deleted elsewhere is answered missing and the Bacheca stays
   T.eq(#pnl:keys("card:"), 1)
 end)
 
-T.test("edit: a card that disappears while it is open returns to the Bacheca", function()
+T.test("edit: a card that disappears while it is open returns to the notes board", function()
   local h, _, pnl, probe = boot({ card(A), card(B) })
   openCard(h, pnl, A)
   T.truthy(pnl:find("note-card"))
@@ -239,7 +239,7 @@ T.test("autosave: a tab switch flushes a pending change once and leaves the edit
   T.eq(saves(probe)[1].title, "switch")
   pnl:click("tab:notes")
   h:drain()
-  T.eq(pnl:find("note-card"), nil, "back on the Bacheca")
+  T.eq(pnl:find("note-card"), nil, "back on the notes board")
   T.eq(#saves(probe), 1)
 end)
 
@@ -255,7 +255,7 @@ T.test("autosave: closing the panel flushes a pending change once", function()
   T.falsy(pnl.needsFrameTick)
   pnl:open("notes")
   h:drain()
-  T.eq(pnl:find("note-card"), nil, "reopened on the Bacheca")
+  T.eq(pnl:find("note-card"), nil, "reopened on the notes board")
   T.eq(#saves(probe), 1)
   T.eq(published(h).notes[1].title, "closing")
 end)
@@ -444,14 +444,14 @@ T.test("history: the column stays rendered beside the edit view while a card is 
   local h, _, pnl = boot({ card(A) }, function(host)
     host:setHistory({ { id = "e1", text = "history" } })
   end)
-  T.truthy(has(pnl:texts(), "history"), "beside the Bacheca")
+  T.truthy(has(pnl:texts(), "history"), "beside the notes board")
   openCard(h, pnl, A)
   T.truthy(pnl:find("note-card"))
   T.truthy(has(pnl:texts(), "history"), "beside the edit view")
   pnl:click("note-back")
   h:drain()
   T.eq(pnl:find("note-card"), nil)
-  T.truthy(has(pnl:texts(), "history"), "beside the Bacheca again")
+  T.truthy(has(pnl:texts(), "history"), "beside the notes board again")
 end)
 
 T.finish()

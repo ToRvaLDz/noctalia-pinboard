@@ -55,7 +55,7 @@ open_near_click = true
 id = "widget"
 entry = "widget.luau"
 
-  # Per widget instance: the number of Fissati next to the icon
+  # Per widget instance: the number of pinned items next to the icon
   [[widget.setting]]
   key = "show_count"
   type = "bool"
@@ -63,7 +63,7 @@ entry = "widget.luau"
   description_key = "settings.show_count.description"
   default = false
 
-# The control-center tile: opens the panel on the Fissati tab. It has no on/off
+# The control-center tile: opens the panel on the Pinned tab. It has no on/off
 # state, so it stays inactive. Shortcuts take no entry-level settings.
 [[shortcut]]
 id = "tile"

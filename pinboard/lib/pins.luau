@@ -443,7 +443,7 @@ end
 -- The single strict parser, shared by IPC (after splitPayload) and the
 -- pinboard.cmd watcher. Returns {action=...} or (nil, reason).
 --
--- pin-history carries a native clipboard history id, not a Fissato id. On the
+-- pin-history carries a native clipboard history id, not a pinned item id. On the
 -- wire it travels in the generic `id` argument (pinboard.cmd.id, or the IPC
 -- payload); dispatch hands it to this parser only. Past the parser it exists
 -- as cmd.entryId and cmd.id is nil for this verb, because a native id such as

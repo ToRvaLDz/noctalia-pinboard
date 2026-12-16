@@ -1,5 +1,5 @@
 --!nonstrict
--- The search of the Fissati from the panel's keystroke to the service's answer
+-- The search of the pinned items from the panel's keystroke to the service's answer
 -- and back, through the fake host: the request and answer keys, what the rows do
 -- meanwhile, and which answers the panel drops. The chain over the texts is
 -- tests/search_spec.luau. Run it through tests/run.sh, which hands the entry

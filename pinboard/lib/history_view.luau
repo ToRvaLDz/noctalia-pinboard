@@ -4,7 +4,7 @@
 -- from row models (lib/history.luau) and handlers and touches no host state;
 -- `kit` carries the host's `ui` constructors, the translators and `view`.
 --
--- Colours map the approved mockup onto the host's theme roles, as the Fissati
+-- Colours map the approved mockup onto the host's theme roles, as the Pinned tab
 -- rows do. Widgets are picked for what the host lets them carry:
 --   * a label and a glyph take no tooltip, so the lock glyph sits in a row that
 --     has one, and the image hint is the tooltip of the image row;
@@ -15,7 +15,7 @@
 -- A handler holds only the id of its entry, never the row model: the host keeps
 -- the handlers of the last render after the panel closes, and the model has the
 -- preview, which can be a password.
--- Every key starts with "h" so the Fissati specs that count "row:" or "gap:"
+-- Every key starts with "h" so the Pinned tab specs that count "row:" or "gap:"
 -- keys never see these.
 local M = {}
 
@@ -30,7 +30,7 @@ local function header(kit)
   })
 end
 
--- The time line of a row; a Bloccata entry has a lock first, with its tooltip.
+-- The time line of a row; a locked entry has a lock first, with its tooltip.
 -- On a text row the lock's row takes the click too, so a click on the glyph
 -- still copies; an image row has no handlers and nothing to click.
 local function timeLine(kit, row, handlers)
@@ -150,7 +150,7 @@ local function emptyState(kit)
   })
 end
 
--- What the entries beyond the cap say: how many, or that Bloccata entries fill
+-- What the entries beyond the cap say: how many, or that locked entries fill
 -- the whole list and no recent copy is shown.
 local function footer(kit, model)
   local text

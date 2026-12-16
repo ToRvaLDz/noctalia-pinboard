@@ -86,7 +86,7 @@ T.test("a repair that cannot be written keeps the record and pins.json.v1", func
   T.eq(F.texts(nc), F.bodiesOf(NASTY))
 end)
 
-T.test("a Fissato deleted after the migration is not written again", function()
+T.test("a pinned item deleted after the migration is not written again", function()
   local nc = F.legacy(NASTY)
   local p = F.start(nc)
   F.delete(p, B)

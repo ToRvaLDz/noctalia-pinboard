@@ -277,9 +277,9 @@ function M.run(ctx, d)
 end
 
 -- Pins the text of one entry of Noctalia's clipboard history. entryId is the
--- native storage id: it is used for the read and the log line only. The Fissato
--- gets its own id from newId, and job.id (which names the .incoming-* paths)
--- is never set from it. The API is optional (the panel detects it too): a host
+-- native storage id: it is used for the read and the log line only. The pinned
+-- item gets its own id from newId, and job.id (which names the .incoming-*
+-- paths) is never set from it. The API is optional (the panel detects it too): a host
 -- without it answers with one notification, never with a silent failure.
 function M.runEntry(ctx, d, entryId)
   local job = { ctx = ctx, d = d }

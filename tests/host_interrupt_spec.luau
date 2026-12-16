@@ -239,7 +239,7 @@ T.test("a pin checks the text in one callback and commits in a later one", funct
   T.truthy(checkedIn ~= nil and savedIn ~= nil and checkedIn < savedIn)
 end)
 
-T.test("a pin stopped between its steps says so and keeps the stored Fissati", function()
+T.test("a pin stopped between its steps says so and keeps the stored pinned items", function()
   local stopped = 0
   for n = 1, 10 do
     local h, svc = boot({ text(A), text(B) })

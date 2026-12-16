@@ -1,7 +1,7 @@
 --!nonstrict
 -- Pinboard bar widget: a pin glyph in the bar. Left click toggles the panel,
 -- right click pins the clipboard, and an optional counter (the show_count
--- widget setting, off by default) shows how many Fissati are pinned.
+-- widget setting, off by default) shows how many items are pinned.
 --
 -- The host draws the widget: the script only sets the glyph, the label and the
 -- tooltip, and never calls barWidget.render. Pins are the service's work: a

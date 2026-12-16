@@ -9,7 +9,7 @@
 --     rev continues from the previous snapshot in this Noctalia session (the
 --     state store outlives a plugin reload) and restarts at 1 after a restart.
 --     ready is false until the startup job (load, reconcile, cleanup) is done.
---     blocked: the Fissati could not be read, so none is listed or saved.
+--     blocked: the pinned items could not be read, so none is listed or saved.
 --   pinboard.count  a plain number, the widget's counter: the pin count, set
 --     only once ready. The host has no partial read of a state value, so the
 --     widget watches this key and never decodes the whole snapshot. A reload
@@ -43,7 +43,7 @@
 --     history (ids: noctalia msg clipboard-list). It needs a Noctalia that has
 --     noctalia.clipboardEntryText; without it the answer is one notification.
 --     It starts no process and writes only the store. The native id is used
---     for the read only, the Fissato gets its own id.
+--     for the read only, the pinned item gets its own id.
 --
 -- NoteCards (the same queue, one more store):
 --   pinboard.notes  { rev, ready, blocked, count, notes = [{ id, title, preview,
@@ -67,7 +67,7 @@
 --     script_runtime.cpp:639-646, 717-760).
 --   noctalia msg plugin torvaldz/pinboard:service all note-export-all
 --   noctalia msg plugin torvaldz/pinboard:service all note-from-selection
---     a new NoteCard from the primary selection, at the top of the Bacheca
+--     a new NoteCard from the primary selection, at the top of the notes board
 --
 -- Logic lives in lib/*.luau as injected leaves so it can be tested under the
 -- luau CLI; this file only wires them to the host.

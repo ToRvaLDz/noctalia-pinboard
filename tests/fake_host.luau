@@ -954,7 +954,7 @@ end
 -- An entry is { id, text } or { id, image = true, size?, mime? }, plus
 -- pinned?, at? (capturedAtMs, the clock by default) and unreadable? (its
 -- decrypt fails). The list is in the order the API answers: the spec writes
--- it as the host would, Bloccata entries first.
+-- it as the host would, locked entries first.
 function M:historyMissing()
   self.history = { kind = "missing" }
 end
