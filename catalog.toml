@@ -9,5 +9,5 @@ icon         = "pin"
 description  = "Pin clipboard text and images to a persistent board."
 deprecated   = false
 plugin_api   = 56
-tags         = ["panel", "service", "bar", "shortcut", "clipboard", "notes"]
-dependencies = ["wl-paste", "wl-copy"]
+tags         = ["panel", "service", "bar", "shortcut", "productivity", "utility"]
+dependencies = ["wl-paste", "wl-copy", "sha256sum"]
