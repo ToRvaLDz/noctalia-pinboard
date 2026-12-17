@@ -139,3 +139,11 @@ Pinboard makes no backups. To make one, copy the whole data folder while the plu
 - 150 pinned items, and 1 MiB for each text.
 - 150 NoteCards, with 4 KiB of text each.
 - 256 bytes for the search text.
+
+### Known issues
+
+- Pasting a very large text (hundreds of KB) into a NoteCard freezes the shell while Noctalia lays out the text. The
+  NoteCard then refuses it as too long. This is a Noctalia issue
+  ([noctalia-dev/noctalia#5820](https://github.com/noctalia-dev/noctalia/issues/5820)): its fix
+  ([#5850](https://github.com/noctalia-dev/noctalia/pull/5850)) shortens a 400 KB paste from minutes to tens of
+  seconds. Keep large texts as pinned items instead.
