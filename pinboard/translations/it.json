@@ -101,7 +101,7 @@
     "tooltip_click": "Clic",
     "tooltip_click_action": "Apri Pinboard",
     "tooltip_right_click": "Clic destro",
-    "tooltip_right_click_action": "Fissa gli appunti"
+    "tooltip_right_click_action": "Apri le impostazioni"
   },
   "shortcut": {
     "label": "Pinboard"

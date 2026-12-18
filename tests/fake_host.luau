@@ -204,6 +204,7 @@ function M.new(entries)
     history = { kind = "missing" },
     historyImages = false, -- clipboardCopyEntry and ui.image clipboardEntry, see withHistoryImages
     entryCopies = {}, -- every clipboardCopyEntry id, in call order
+    settingsOpens = {}, -- one row per noctalia.openSettings call
     holdReads = false, -- hold the answers of clipboardEntryText, see holdEntryReads
     heldReads = {}, -- { rt, hostId, deliver } in call order
     timeFormat = "{:%H:%M}", -- what noctalia.timeFormat() answers
@@ -1427,6 +1428,14 @@ function M:_bindings(rt, hostId)
       violation(h, "togglePanel: no started panel '" .. panelId .. "'")
     end
     table.insert(rt.toggles, entry)
+  end
+  -- luau_host.cpp luau_openSettings: no arguments; the host opens the calling
+  -- plugin's own settings page and closes any open panel (plugin API level 15)
+  nc.openSettings = function(...)
+    if select("#", ...) > 0 then
+      violation(h, "openSettings takes no arguments")
+    end
+    table.insert(h.settingsOpens, rt.entry.kind)
   end
   nc.log = function(msg) -- luau_host.cpp:290-297
     if type(msg) == "number" then

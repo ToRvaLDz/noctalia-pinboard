@@ -4,7 +4,8 @@
 #
 # The panel is one wide surface (760x520): an optional history column on the
 # left and the tabs on the right. Without the column the tabs take the whole
-# content width.
+# content width. By default it is attached to the bar, in the middle of it;
+# Settings > Plugins can float it or open it near the widget instead.
 
 id = "torvaldz/pinboard"
 name = "Pinboard"
@@ -47,10 +48,10 @@ entry = "panel.luau"
 width = 760
 height = 520
 placement = "attached"
-position = "auto"
-open_near_click = true
+position = "center"
+open_near_click = false
 
-# The bar widget: left click toggles the panel, right click pins the clipboard
+# The bar widget: left click toggles the panel, right click opens the settings
 [[widget]]
 id = "widget"
 entry = "widget.luau"

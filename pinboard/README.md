@@ -26,7 +26,7 @@ Pinboard works on any compositor supported by Noctalia.
 Enable the plugin, then use any of its entries:
 
 - **Bar widget** (`torvaldz/pinboard:widget`): add it to a bar in Settings. Left click opens the panel, right click
-  pins the clipboard.
+  opens the plugin settings.
 - **Shortcut** (`torvaldz/pinboard:tile`): add it under Home Shortcuts in Settings. It opens the panel on the Pinned
   tab.
 - **Panel** (`torvaldz/pinboard:panel`): open it with the command below, for example from a key binding.

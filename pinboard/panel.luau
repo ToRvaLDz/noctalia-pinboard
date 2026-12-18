@@ -1,5 +1,5 @@
 --!nonstrict
--- Pinboard panel: one wide attached panel. An optional history column (the
+-- Pinboard panel: one wide panel. An optional history column (the
 -- clipboard history of Noctalia) sits on the left and the tabs (Pinned, Notes)
 -- take the rest, the whole content width when there is no column.
 --

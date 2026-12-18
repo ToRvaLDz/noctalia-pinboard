@@ -37,7 +37,7 @@ host_history_panel_spec.luau|panel|  if checkedPin ~= nil and now >= checkedPin.
 host_widget_spec.luau|widget|if noctalia.getConfig("show_count") == true then|if true then
 host_widget_spec.luau|widget|  if type(count) == "number" and count >= 1 then|  if type(count) == "number" and count >= 0 then
 host_widget_spec.luau|widget|  noctalia.togglePanel(PANEL_ID)|
-host_widget_spec.luau|widget|local SRC = "widget"|local SRC = "panel"
+host_widget_spec.luau|widget|  noctalia.openSettings()|
 host_tile_spec.luau|tile|  noctalia.state.set(TAB_KEY, TAB_PINS)|
 host_tile_spec.luau|tile|local TAB_PINS = "pins"|local TAB_PINS = "notes"
 host_tile_spec.luau|tile|  noctalia.togglePanel(PANEL_ID)|

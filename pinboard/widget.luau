@@ -1,20 +1,16 @@
 --!nonstrict
 -- Pinboard bar widget: a pin glyph in the bar. Left click toggles the panel,
--- right click pins the clipboard, and an optional counter (the show_count
--- widget setting, off by default) shows how many items are pinned.
+-- right click opens the plugin's settings, and an optional counter (the
+-- show_count widget setting, off by default) shows how many items are pinned.
 --
 -- The host draws the widget: the script only sets the glyph, the label and the
--- tooltip, and never calls barWidget.render. Pins are the service's work: a
--- right click sends the same pin command as the panel button, from src
--- "widget", and the service shows the confirmation. The counter reads the
--- plain number the service publishes on pinboard.count, never the snapshot.
+-- tooltip, and never calls barWidget.render. The counter reads the plain
+-- number the service publishes on pinboard.count, never the snapshot.
 --
 -- A changed setting rebuilds the widget, so the setting is read once here.
 
 local PANEL_ID = "torvaldz/pinboard:panel"
-local CMD_KEY = "pinboard.cmd"
 local COUNT_KEY = "pinboard.count"
-local SRC = "widget"
 local GLYPH = "pin"
 
 -- The label: the count, or nothing at 0 and while the service has published none.
@@ -42,7 +38,7 @@ function onClick()
   noctalia.togglePanel(PANEL_ID)
 end
 
--- No seq: the service runs every command it receives, and a pin expects no answer.
+-- The host opens this plugin's own page and closes any open panel.
 function onRightClick()
-  noctalia.state.set(CMD_KEY, { action = "pin", src = SRC })
+  noctalia.openSettings()
 end

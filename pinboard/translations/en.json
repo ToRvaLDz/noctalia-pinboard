@@ -101,7 +101,7 @@
     "tooltip_click": "Click",
     "tooltip_click_action": "Open Pinboard",
     "tooltip_right_click": "Right click",
-    "tooltip_right_click_action": "Pin the clipboard"
+    "tooltip_right_click_action": "Open settings"
   },
   "shortcut": {
     "label": "Pinboard"
