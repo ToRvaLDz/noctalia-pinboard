@@ -194,7 +194,7 @@ T.test("a locked row has a lock glyph with its tooltip, in the same row", functi
   T.truthy(pnl:find("hpin:p1"), "a locked entry can still be pinned")
 end)
 
-T.test("without the images level an image row is grey and inert: size and time, the hint as a tooltip, no click, no pin button", function()
+T.test("without clipboardCopyEntry an image row is grey and inert: size and time, the hint as a tooltip, no click, no pin button", function()
   local _, _, pnl = bootOpen(function(host)
     host:setHistory({ { id = "i1", image = true, size = 1258291, at = NOW - 120000 }, text("e1") })
   end)
@@ -210,7 +210,7 @@ T.test("without the images level an image row is grey and inert: size and time, 
   T.truthy(pnl:find("hpin:e1"), "the text row beside it is still active")
 end)
 
-T.test("with the images level an image row shows the shell's thumbnail and a click copies it, then closes", function()
+T.test("with clipboardCopyEntry an image row shows the shell's thumbnail and a click copies it, then closes", function()
   local h, _, pnl = bootOpen(function(host)
     host:withHistoryImages()
     host:setHistory({ { id = "i1", image = true, size = 1258291, at = NOW - 120000 }, text("e1") })

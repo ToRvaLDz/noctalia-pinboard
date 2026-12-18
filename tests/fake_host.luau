@@ -202,7 +202,7 @@ function M.new(entries)
     -- default), { kind = "disabled" } (clipboardHistory() returns nil) or
     -- { kind = "list", entries }, see setHistory
     history = { kind = "missing" },
-    historyImages = false, -- API level 65: clipboardCopyEntry and ui.image clipboardEntry, see withHistoryImages
+    historyImages = false, -- clipboardCopyEntry and ui.image clipboardEntry, see withHistoryImages
     entryCopies = {}, -- every clipboardCopyEntry id, in call order
     holdReads = false, -- hold the answers of clipboardEntryText, see holdEntryReads
     heldReads = {}, -- { rt, hostId, deliver } in call order
@@ -983,9 +983,9 @@ function M:setHistory(entries)
   self.history = { kind = "list", entries = copy }
 end
 
--- A host with the history images level (noctalia-clipboard-history
--- feat/clipboard-history-images): clipboardCopyEntry exists while the history
--- does. Without it the member reads as nil, as on a host with only level 64.
+-- A host with the history images (noctalia-clipboard-history 3a70246d5):
+-- clipboardCopyEntry exists while the history does. Without it the member reads
+-- as nil, as on a build of the history API from before 3a70246d5.
 function M:withHistoryImages(on)
   self.historyImages = on ~= false
 end

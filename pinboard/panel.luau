@@ -95,7 +95,7 @@ local function buildColumn()
     hidden = sel.hidden,
     recentHidden = sel.recentHidden,
     checkedId = checkedPin ~= nil and checkedPin.id or nil,
-    -- the same API level brings ui.image clipboardEntry and this function
+    -- ui.image clipboardEntry arrived together with this function
     images = noctalia.clipboardCopyEntry ~= nil,
   }
   local kit = { ui = ui, tr = tr, trp = noctalia.trp, view = view }

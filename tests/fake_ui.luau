@@ -107,7 +107,8 @@ end
 -- applied, so a typo renders as a missing style. The compositing props of
 -- 544-546 are accepted by every type. `key` is read before this check
 -- (plugin_bindings.cpp:577-593). One addition: ui.image `clipboardEntry`, from
--- the clipboard history images feature (API level 65, not yet in a release).
+-- the clipboard history API (noctalia-clipboard-history 3a70246d5, not yet in a
+-- release).
 local function set(list)
   local out = {}
   for _, name in ipairs(list) do
