@@ -15,7 +15,8 @@ local M = {}
 
 M.DRAG_TYPE = "pinboard-note"
 M.GRID_GAP = 8
-M.CARD_HEIGHT = 104
+M.CARD_HEIGHT = 140
+M.PREVIEW_LINES = 5
 M.ROW_HEIGHT = M.CARD_HEIGHT + M.GRID_GAP
 local CARD_PAD_H = 12
 local CARD_PAD_V = 10
@@ -179,25 +180,51 @@ local function summaryColumn(kit, note, h)
     maxLines = 1,
     height = 18,
   })
-  local previewLabel = ui.label({
-    text = kit.view.flatPreview(note.preview),
-    fontSize = 12,
-    color = "on_surface/0.85",
-    maxLines = 3,
-  })
-  return ui.dragSource({
-    key = "card:" .. id,
+  local function source(height, ancestor, content)
+    return ui.dragSource({
+      key = "card:" .. id,
+      flexGrow = 1,
+      height = height,
+      dragType = M.DRAG_TYPE,
+      payload = id,
+      grabCursor = false,
+      previewAncestor = ancestor,
+      onClick = function()
+        h.open(id)
+      end,
+    }, { content })
+  end
+  local bodyHeight = M.CARD_HEIGHT - 2 * CARD_PAD_V
+  if not note.hidden then
+    local previewLabel = ui.label({
+      text = kit.view.flatPreview(note.preview),
+      fontSize = 12,
+      color = "on_surface/0.85",
+      maxLines = M.PREVIEW_LINES,
+    })
+    return source(bodyHeight, 2, ui.column({ flexGrow = 1, gap = 4 }, { titleLabel, previewLabel }))
+  end
+  -- Nota nascosta: il contenuto non arriva nemmeno al pannello. Il trascinamento
+  -- resta sul titolo; la maschera al centro è fuori dalla sorgente (che copre
+  -- tutta la sua area con il proprio input) e un clic la rivela. La colonna in
+  -- più sposta la card un livello sopra: previewAncestor 3.
+  local mask = ui.column({
+    key = "hidden:" .. id,
     flexGrow = 1,
-    height = M.CARD_HEIGHT - 2 * CARD_PAD_V,
-    dragType = M.DRAG_TYPE,
-    payload = id,
-    grabCursor = false,
-    previewAncestor = 2,
+    gap = 6,
+    radius = 8,
+    align = "center",
+    justify = "center",
     onClick = function()
-      h.open(id)
+      h.flag(id, "note-show")
     end,
   }, {
-    ui.column({ flexGrow = 1, gap = 4 }, { titleLabel, previewLabel }),
+    ui.glyph({ name = "eye-off", size = 28, color = DIM }),
+    ui.label({ text = kit.tr("panel.note_hidden"), fontSize = 14, fontWeight = "medium", color = DIM, maxLines = 1 }),
+  })
+  return ui.column({ flexGrow = 1, height = bodyHeight, gap = 4 }, {
+    source(18, 3, titleLabel),
+    mask,
   })
 end
 
@@ -233,6 +260,37 @@ local function menuButton(kit, id, isOpen, h)
   })
 end
 
+-- Un'icona piccola che agisce subito (pin, nascondi): accesa nel colore pieno,
+-- spenta attenuata.
+local function flagButton(kit, key, glyph, on, onClick)
+  return kit.ui.row({
+    key = key,
+    width = 22,
+    height = 18,
+    radius = 5,
+    align = "center",
+    justify = "center",
+    onClick = onClick,
+  }, {
+    kit.ui.glyph({ name = glyph, size = 14, color = on and "primary" or DIM }),
+  })
+end
+
+-- La colonna a destra della card: i puntini del menu, il pin e il nascondi.
+local function sideColumn(kit, note, h)
+  local id = note.id
+  local pinned, hidden = note.pinned == true, note.hidden == true
+  return kit.ui.column({ key = "side:" .. id, width = 22, gap = 6 }, {
+    menuButton(kit, id, false, h),
+    flagButton(kit, "pin:" .. id, pinned and "pinned-filled" or "pin", pinned, function()
+      h.flag(id, pinned and "note-unpin" or "note-pin")
+    end),
+    flagButton(kit, "hide:" .. id, hidden and "eye-off" or "eye", hidden, function()
+      h.flag(id, hidden and "note-show" or "note-hide")
+    end),
+  })
+end
+
 -- The open menu: the rows and the X on an opaque, outlined surface, so it reads
 -- as a popup and not as part of the card.
 local function menuSurface(kit, id, hovered, h)
@@ -258,14 +316,14 @@ end
 -- source covers its whole area with its own input, so the button is its
 -- sibling, as in the Pinned tab row. The drop zone stays either way.
 -- h: { open(id), menuOpen(id), menuClose(), action(name, id),
---      hover(id, name, state), drop(payload, id) }; menu: { id, hover } or nil.
+--      hover(id, name, state), drop(payload, id), flag(id, verb) }; menu: { id, hover } or nil.
 local function card(kit, note, h, menu)
   local ui = kit.ui
   local id = note.id
   local isOpen = menu ~= nil and menu.id == id
   local fill = kit.notes.colorHex(note.color) .. kit.notes.FILL_ALPHA
   local children = isOpen and { menuSurface(kit, id, menu.hover, h) }
-    or { summaryColumn(kit, note, h), menuButton(kit, id, false, h) }
+    or { summaryColumn(kit, note, h), sideColumn(kit, note, h) }
   return ui.dropZone({
     key = "drop:" .. id,
     flexGrow = 1,
@@ -351,7 +409,7 @@ local function status(kit, edit)
   return ui.row({ key = "note-status", flexGrow = 1, gap = 5, paddingH = 4, align = "center", justify = "end" }, children)
 end
 
--- The six round swatches. Each sits in a 34 px cell so that the selected one
+-- The round swatches, one per preset. Each sits in a 34 px cell so that the selected one
 -- can draw its gap ring and its outer ring inside the cell.
 local function swatches(kit, current, onPick)
   local ui = kit.ui

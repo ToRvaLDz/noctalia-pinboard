@@ -53,7 +53,8 @@
 --     note-new <id>     reserve an id for a card that is not written yet
 --     note-open <id>    answer with the card's body
 --     note-delete <id>, note-restore <id>, note-export <id>,
---     note-move <id> (before|after):<id>, note-export-all
+--     note-move <id> (before|after):<id>, note-export-all,
+--     note-pin <id>, note-unpin <id>, note-hide <id>, note-show <id>
 --     note-new and note-open are answered on pinboard.note_body
 --     { id, src, req, body, seq } | { id, src, req, refused = "limit" | "blocked" }
 --     | { id, src, req, missing = true }, where src and req echo the request.

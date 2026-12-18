@@ -423,6 +423,10 @@ local ID_ACTIONS = {
   ["note-delete"] = true,
   ["note-restore"] = true,
   ["note-export"] = true,
+  ["note-pin"] = true,
+  ["note-unpin"] = true,
+  ["note-hide"] = true,
+  ["note-show"] = true,
 }
 
 -- "before:<id>" or "after:<id>"; the anchor must be a valid id other than `id`.

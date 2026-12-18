@@ -351,6 +351,15 @@ function M.new(deps)
     return out
   end
 
+  -- Pin o nascondi dalla card: un verbo idempotente, letto sulla lista pubblicata.
+  local function flag(id, verb)
+    closeMenu()
+    if summaryOf(id) ~= nil then
+      deps.sendCmd(verb, id)
+    end
+    deps.render()
+  end
+
   local function drop(payload, targetId)
     local arg = deps.view.gridDropArg(ids(), payload, targetId)
     if arg ~= nil then
@@ -377,6 +386,7 @@ function M.new(deps)
       action = menuAction,
       hover = menuRowHover,
       drop = drop,
+      flag = flag,
     }
     local header = deps.notesView.header(kit, model, handlers)
     local body

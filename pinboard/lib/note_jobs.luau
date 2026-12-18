@@ -113,6 +113,28 @@ function M:moveJob(cmd)
   end
 end
 
+-- I verbi dei flag: idempotenti (pin/unpin, hide/show), mai interruttori.
+M.FLAG_VERBS = {
+  ["note-pin"] = { flag = "pinned", on = true },
+  ["note-unpin"] = { flag = "pinned", on = false },
+  ["note-hide"] = { flag = "hidden", on = true },
+  ["note-show"] = { flag = "hidden", on = false },
+}
+
+function M:flagJob(id, verb)
+  return function(ctx)
+    local outcome = self.deps.store():setFlag(id, verb.flag, verb.on)
+    if outcome == "changed" and ctx.alive() then
+      self.deps.publish()
+    elseif outcome == "missing" then
+      self.deps.nc.log("note flag: unknown id " .. id)
+    elseif outcome == "blocked" then
+      self.deps.notify("notify.notes_unreadable", nil, true)
+    end
+    ctx.done()
+  end
+end
+
 function M:fromSelectionJob()
   return function(ctx)
     self.deps.selection.run(ctx, {
@@ -214,6 +236,8 @@ function M:job(cmd, src, seq)
     return self:moveJob(cmd)
   elseif action == "note-export" then
     return self:exportJob(cmd.id)
+  elseif M.FLAG_VERBS[action] ~= nil then
+    return self:flagJob(cmd.id, M.FLAG_VERBS[action])
   elseif action == "note-from-selection" then
     return self:fromSelectionJob()
   end

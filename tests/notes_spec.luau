@@ -42,7 +42,7 @@ T.test("canCreate holds below the limit only", function()
 end)
 
 T.test("colorKey keeps a preset key and falls back to yellow", function()
-  for _, key in ipairs({ "yellow", "green", "teal", "blue", "purple", "pink" }) do
+  for _, key in ipairs(notes.COLOR_KEYS) do
     T.eq(notes.colorKey(key), key)
   end
   T.eq(notes.colorKey("magenta"), "yellow")
@@ -51,8 +51,11 @@ T.test("colorKey keeps a preset key and falls back to yellow", function()
   T.eq(notes.colorKey("Yellow"), "yellow")
 end)
 
-T.test("the presets are the six approved hex values, in swatch order", function()
-  T.eq(notes.COLOR_KEYS, { "yellow", "green", "teal", "blue", "purple", "pink" })
+T.test("the presets are the approved hex values, in swatch order", function()
+  T.eq(notes.COLOR_KEYS, { "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray" })
+  T.eq(notes.colorHex("red"), "#EB5757")
+  T.eq(notes.colorHex("orange"), "#F2994A")
+  T.eq(notes.colorHex("gray"), "#A0A4AB")
   T.eq(notes.colorHex("yellow"), "#F2C94C")
   T.eq(notes.colorHex("green"), "#6FCF97")
   T.eq(notes.colorHex("teal"), "#56CCF2")
@@ -217,6 +220,55 @@ end)
 
 T.test("summary seq defaults to 0", function()
   T.eq(notes.summary(card(A), nil).seq, 0)
+end)
+
+T.test("a card file without flags decodes as before: neither pinned nor hidden", function()
+  local rec = notes.encodeCard(card(A))
+  T.eq({ rec.pinned, rec.hidden }, { nil, nil })
+  local c = notes.decodeCard(rec, A)
+  T.eq({ c.pinned, c.hidden }, { nil, nil })
+end)
+
+T.test("the pinned and hidden flags round-trip; false is the same as absent", function()
+  local c = card(A, { pinned = true, hidden = true })
+  local rec = notes.encodeCard(c)
+  T.eq({ rec.pinned, rec.hidden }, { true, true })
+  T.eq(notes.decodeCard(rec, A), c)
+  rec.pinned, rec.hidden = false, false
+  local back = notes.decodeCard(rec, A)
+  T.eq({ back.pinned, back.hidden }, { nil, nil })
+end)
+
+T.test("decodeCard refuses a flag that is not a boolean", function()
+  for _, key in ipairs({ "pinned", "hidden" }) do
+    local rec = notes.encodeCard(card(A))
+    rec[key] = "yes"
+    local out, reason = notes.decodeCard(rec, A)
+    T.eq({ out, reason }, { nil, key })
+  end
+end)
+
+T.test("summary of a hidden card publishes no preview", function()
+  local s = notes.summary(card(A, { hidden = true, pinned = true }), 1)
+  T.eq({ s.preview, s.hidden, s.pinned }, { "", true, true })
+end)
+
+T.test("withFlag sets or clears one flag on a copy", function()
+  local c = card(A)
+  local p = notes.withFlag(c, "pinned", true)
+  T.eq({ p.pinned, c.pinned, p.title, p.updated }, { true, nil, c.title, c.updated })
+  T.eq(notes.withFlag(p, "pinned", false).pinned, nil)
+  T.eq(notes.withFlag(c, "hidden", true).hidden, true)
+end)
+
+T.test("pinnedFirst puts pinned ids first and keeps the order inside each group", function()
+  local pinned = { [B] = true, [D] = true }
+  local function isPinned(id)
+    return pinned[id] == true
+  end
+  T.eq(notes.pinnedFirst({ A, B, C, D }, isPinned), { B, D, A, C })
+  T.eq(notes.pinnedFirst({ A, C }, isPinned), { A, C })
+  T.eq(notes.pinnedFirst({}, isPinned), {})
 end)
 
 T.test("encodeOrder and decodeOrder round-trip the id list", function()

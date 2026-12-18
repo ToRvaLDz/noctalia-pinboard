@@ -44,11 +44,18 @@ function M:body(id)
   return card ~= nil and card.body or nil
 end
 
+-- Gli id pubblicati nell'ordine mostrato: i fissati in testa.
+function M:shownIds()
+  return self.deps.notes.pinnedFirst(self.deps.notes.cardIds(self.full), function(id)
+    return self.cards[id].pinned == true
+  end)
+end
+
 -- The published list: summaries only, in order.
 function M:summaries()
   local notes = self.deps.notes
   local out = {}
-  for _, id in ipairs(notes.cardIds(self.full)) do
+  for _, id in ipairs(self:shownIds()) do
     table.insert(out, notes.summary(self.cards[id], self.seqs[id]))
   end
   return out
@@ -411,7 +418,7 @@ end
 -- Every published card, in order.
 function M:ordered()
   local out = {}
-  for _, id in ipairs(self.deps.notes.cardIds(self.full)) do
+  for _, id in ipairs(self:shownIds()) do
     table.insert(out, self.cards[id])
   end
   return out
@@ -507,6 +514,8 @@ function M:save(id, f, seq)
     color = f.color,
     created = card.created,
     updated = self.deps.nowMs(),
+    pinned = card.pinned,
+    hidden = card.hidden,
   }
   if not self:writeCard(fresh) then
     self:fail("notify.save_failed")
@@ -620,11 +629,42 @@ function M:restore(id)
   return "restored"
 end
 
--- Returns "moved", "unchanged", "blocked" or "failed".
+-- Accende o spegne un flag (notes.FLAGS) di una nota: scrive solo il suo file.
+-- Returns "changed", "unchanged", "missing", "blocked" or "failed".
+function M:setFlag(id, flag, on)
+  if not self:writable() then
+    return "blocked"
+  end
+  local card = self.cards[id]
+  if card == nil then
+    return "missing"
+  end
+  if (card[flag] == true) == (on == true) then
+    return "unchanged"
+  end
+  if self.stranded[id] and not self:unstrand(id) then
+    self:fail("notify.save_failed")
+    return "failed"
+  end
+  local fresh = self.deps.notes.withFlag(card, flag, on)
+  if not self:writeCard(fresh) then
+    self:fail("notify.save_failed")
+    return "failed"
+  end
+  self.cards[id] = fresh
+  return "changed"
+end
+
+-- Returns "moved", "unchanged", "blocked" or "failed". A move between a pinned
+-- and an unpinned card is refused: the board shows the two groups apart.
 function M:move(id, anchor, place)
   local notes = self.deps.notes
   if not self:writable() then
     return "blocked"
+  end
+  local a, b = self.cards[id], self.cards[anchor]
+  if a ~= nil and b ~= nil and (a.pinned == true) ~= (b.pinned == true) then
+    return "unchanged"
   end
   local full, changed = notes.move(self.full, id, anchor, place)
   if not changed then

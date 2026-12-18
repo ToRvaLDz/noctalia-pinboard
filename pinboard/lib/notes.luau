@@ -23,17 +23,20 @@ M.PREVIEW_BYTES = 300
 
 -- Preset keys are what a card stores; the hex values live here only. Fills use
 -- alpha FILL_ALPHA over the surface, swatches SWATCH_ALPHA.
-M.COLOR_KEYS = { "yellow", "green", "teal", "blue", "purple", "pink" }
+M.COLOR_KEYS = { "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray" }
 M.DEFAULT_COLOR = "yellow"
 M.FILL_ALPHA = "38"
 M.SWATCH_ALPHA = "B3"
 local HEX = {
+  red = "#EB5757",
+  orange = "#F2994A",
   yellow = "#F2C94C",
   green = "#6FCF97",
   teal = "#56CCF2",
   blue = "#7B9CFF",
   purple = "#C7A6FF",
   pink = "#F28DB2",
+  gray = "#A0A4AB",
 }
 
 -- An unknown key (a renamed preset, a hand-edited file) is the default.
@@ -142,6 +145,9 @@ local function validTime(n)
 end
 
 local CARD_TEXT_FIELDS = { "title", "body", "color" }
+-- Flag facoltativi: assenti nei file vecchi. In memoria valgono true o nil, mai
+-- false, così un file senza flag si rilegge identico.
+M.FLAGS = { "pinned", "hidden" }
 
 -- Strict card decode. `expectedId` is the id the file was found under; a
 -- record that names another id is refused. Returns (card) or (nil, reason).
@@ -165,6 +171,11 @@ function M.decodeCard(rec, expectedId)
   if not validTime(rec.created) or not validTime(rec.updated) then
     return nil, "time"
   end
+  for _, flag in ipairs(M.FLAGS) do
+    if rec[flag] ~= nil and type(rec[flag]) ~= "boolean" then
+      return nil, flag
+    end
+  end
   return {
     id = rec.id,
     title = rec.title,
@@ -172,6 +183,8 @@ function M.decodeCard(rec, expectedId)
     color = M.colorKey(rec.color),
     created = rec.created,
     updated = rec.updated,
+    pinned = rec.pinned == true or nil,
+    hidden = rec.hidden == true or nil,
   }
 end
 
@@ -184,21 +197,50 @@ function M.encodeCard(card)
     color = card.color,
     created = card.created,
     updated = card.updated,
+    pinned = card.pinned == true or nil,
+    hidden = card.hidden == true or nil,
   }
 end
 
+-- Una copia di `card` con il flag `flag` acceso (true) o spento (nil).
+-- `updated` resta com'è: fissare o nascondere non modifica il contenuto.
+function M.withFlag(card, flag, on)
+  local out = {}
+  for key, value in pairs(card) do
+    out[key] = value
+  end
+  out[flag] = on == true or nil
+  return out
+end
+
 -- What pinboard.notes carries per card: never the body. seq is the last save
--- applied for the id in this session (0 when none).
+-- applied for the id in this session (0 when none). A hidden card carries no
+-- preview either: its text never reaches the board.
 function M.summary(card, seq)
   return {
     id = card.id,
     title = card.title,
-    preview = M.summaryPreview(card.body),
+    preview = card.hidden and "" or M.summaryPreview(card.body),
     color = card.color,
     created = card.created,
     updated = card.updated,
+    pinned = card.pinned,
+    hidden = card.hidden,
     seq = seq or 0,
   }
+end
+
+-- Gli id con quelli fissati in testa; dentro ogni gruppo l'ordine resta quello
+-- dato. L'ordine su disco non cambia: togliere il pin riporta la nota al suo posto.
+function M.pinnedFirst(ids, isPinned)
+  local top, rest = {}, {}
+  for _, id in ipairs(ids) do
+    table.insert(isPinned(id) and top or rest, id)
+  end
+  for _, id in ipairs(rest) do
+    table.insert(top, id)
+  end
+  return top
 end
 
 local function isList(t)

@@ -11,7 +11,7 @@ persistent list, and adds simple coloured notes next to it.
 | Entries | Bar widget: `widget`; panel: `panel`; shortcut: `tile`; service: `service` |
 
 A **pinned item** is a text or an image saved from the clipboard. A **NoteCard** is a note with a title, a text and
-one of six colours.
+one of nine colours. A NoteCard can be pinned to the top of the board, or hidden so that only its title shows.
 
 ## Requirements
 
