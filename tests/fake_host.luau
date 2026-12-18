@@ -202,6 +202,8 @@ function M.new(entries)
     -- default), { kind = "disabled" } (clipboardHistory() returns nil) or
     -- { kind = "list", entries }, see setHistory
     history = { kind = "missing" },
+    historyImages = false, -- API level 65: clipboardCopyEntry and ui.image clipboardEntry, see withHistoryImages
+    entryCopies = {}, -- every clipboardCopyEntry id, in call order
     holdReads = false, -- hold the answers of clipboardEntryText, see holdEntryReads
     heldReads = {}, -- { rt, hostId, deliver } in call order
     timeFormat = "{:%H:%M}", -- what noctalia.timeFormat() answers
@@ -981,6 +983,13 @@ function M:setHistory(entries)
   self.history = { kind = "list", entries = copy }
 end
 
+-- A host with the history images level (noctalia-clipboard-history
+-- feat/clipboard-history-images): clipboardCopyEntry exists while the history
+-- does. Without it the member reads as nil, as on a host with only level 64.
+function M:withHistoryImages(on)
+  self.historyImages = on ~= false
+end
+
 -- Keeps the answers of clipboardEntryText until h:releaseEntryReads, so a spec
 -- can let other events run first. A held read keeps its slot.
 function M:holdEntryReads(on)
@@ -1053,6 +1062,18 @@ function M:_historyBindings(rt, hostId)
   return {
     clipboardHistory = function()
       return historyList(h)
+    end,
+    -- luau_host.cpp luau_clipboardCopyEntry: false for an empty id, else true;
+    -- the copy itself runs on the main thread after the callback
+    clipboardCopyEntry = function(id)
+      if type(id) ~= "string" then
+        violation(h, "bad argument #1 to 'clipboardCopyEntry' (string expected)")
+      end
+      if id == "" then
+        return false
+      end
+      table.insert(h.entryCopies, id)
+      return true
     end,
     clipboardEntryText = function(id, cb)
       if type(id) ~= "string" then
@@ -1538,6 +1559,12 @@ function M:_bindings(rt, hostId)
     __index = function(_, member)
       if member == "clipboardHistory" or member == "clipboardEntryText" then
         if h.history.kind == "missing" then
+          return nil
+        end
+        return history[member]
+      end
+      if member == "clipboardCopyEntry" then
+        if h.history.kind == "missing" or not h.historyImages then
           return nil
         end
         return history[member]

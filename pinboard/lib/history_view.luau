@@ -107,11 +107,14 @@ local function textRow(kit, row, checked, handlers)
   })
 end
 
--- Grey and inert: no click, no button. The hint is the tooltip of the row.
+-- A host that can show and copy history images (noctalia.clipboardCopyEntry)
+-- gets a thumbnail and a click that copies the image. Any other host: a grey,
+-- inert row with an icon. The hint is the tooltip of the row either way.
 local THUMB_W, THUMB_H = 72, 48
 
-local function imageRow(kit, row)
+local function imageRow(kit, row, images, handlers)
   local ui = kit.ui
+  local id = row.id
   return ui.row({
     key = "himage:" .. row.id,
     fill = "surface_container/0.5",
@@ -121,9 +124,13 @@ local function imageRow(kit, row)
     gap = 10,
     align = "center",
     tooltip = kit.tr("panel.history_image_hint"),
+    onClick = images and function()
+      handlers.copyImage(id)
+    end or nil,
   }, {
     -- the shell decrypts the entry and draws it: the plugin never reads the image
-    ui.image({ clipboardEntry = row.id, width = THUMB_W, height = THUMB_H, radius = 6, fit = "cover" }),
+    images and ui.image({ clipboardEntry = row.id, width = THUMB_W, height = THUMB_H, radius = 6, fit = "cover" })
+      or ui.glyph({ name = "photo", size = 18, color = "on_surface_variant" }),
     ui.column({ flexGrow = 1, gap = 2 }, {
       ui.label({ text = kit.tr("panel.history_image", { size = row.size }), fontSize = 13, color = "on_surface_variant" }),
       timeLine(kit, row, nil),
@@ -175,7 +182,7 @@ local function list(kit, model, handlers)
       children[#children + 1] = ui.box({ key = "hspace:" .. i, height = ROW_GAP })
     end
     if row.isImage then
-      children[#children + 1] = imageRow(kit, row)
+      children[#children + 1] = imageRow(kit, row, model.images == true, handlers)
     else
       children[#children + 1] = textRow(kit, row, row.id == model.checkedId, handlers)
     end
@@ -189,8 +196,8 @@ local function list(kit, model, handlers)
   return ui.scroll({ key = "h-list", flexGrow = 1 }, kit.view.capChildren(ui, children, "hgrp"))
 end
 
--- model: { rows = row models, hidden, recentHidden, checkedId }
--- handlers: { copy(id), pin(id) }. The column is one node, built once per
+-- model: { rows = row models, hidden, recentHidden, checkedId, images }
+-- handlers: { copy(id), copyImage(id), pin(id) }. The column is one node, built once per
 -- change and reused by every render until the next one.
 function M.column(kit, model, handlers)
   local body = #model.rows == 0 and emptyState(kit) or list(kit, model, handlers)

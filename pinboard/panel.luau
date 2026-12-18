@@ -77,7 +77,7 @@ if noctalia.clipboardHistory then
   panel.setWantsSecondTicks(true)
 end
 
-local copyEntry, pinEntry -- defined below; the column's handlers
+local copyEntry, copyImage, pinEntry -- defined below; the column's handlers
 
 local function buildColumn()
   if historyEntries == nil then
@@ -95,9 +95,11 @@ local function buildColumn()
     hidden = sel.hidden,
     recentHidden = sel.recentHidden,
     checkedId = checkedPin ~= nil and checkedPin.id or nil,
+    -- the same API level brings ui.image clipboardEntry and this function
+    images = noctalia.clipboardCopyEntry ~= nil,
   }
   local kit = { ui = ui, tr = tr, trp = noctalia.trp, view = view }
-  historyNode = historyView.column(kit, model, { copy = copyEntry, pin = pinEntry })
+  historyNode = historyView.column(kit, model, { copy = copyEntry, copyImage = copyImage, pin = pinEntry })
 end
 
 -- Reads the history and rebuilds the column only when what is drawn changed.
@@ -166,6 +168,17 @@ copyEntry = function(id)
   if not started then
     historyCopyFailed()
   end
+end
+
+-- An image row click: the shell copies the entry itself (the image never
+-- reaches the plugin), then the panel closes. Moving copyToken drops the answer
+-- of an earlier text click still being read, so it cannot overwrite this copy.
+copyImage = function(id)
+  copyToken += 1
+  if not noctalia.clipboardCopyEntry(id) then
+    return historyCopyFailed()
+  end
+  panel.close()
 end
 
 local function snapshotRev()
