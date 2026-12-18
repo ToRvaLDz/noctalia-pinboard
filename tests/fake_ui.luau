@@ -106,7 +106,8 @@ end
 -- ("ui tree: '<type>' has no prop '<name>', ignored", 1509-1515) and never
 -- applied, so a typo renders as a missing style. The compositing props of
 -- 544-546 are accepted by every type. `key` is read before this check
--- (plugin_bindings.cpp:577-593).
+-- (plugin_bindings.cpp:577-593). One addition: ui.image `clipboardEntry`, from
+-- the clipboard history images feature (API level 65, not yet in a release).
 local function set(list)
   local out = {}
   for _, name in ipairs(list) do
@@ -122,7 +123,7 @@ M.KNOWN_PROPS = {
   label = set({ "width", "height", "flexGrow", "opacity", "visible", "text", "fontSize", "color", "fontWeight", "maxWidth", "maxLines", "textAlign", "fontFamily", "baseline", "shadow" }),
   fill_label = set({ "width", "height", "flexGrow", "opacity", "visible", "text", "fontSize", "color", "fontWeight", "maxWidth", "textAlign", "fontFamily", "baseline", "shadow", "fillColor", "fillRanges", "fillProgress" }),
   glyph = set({ "width", "height", "flexGrow", "opacity", "visible", "name", "size", "color" }),
-  image = set({ "width", "height", "flexGrow", "opacity", "visible", "path", "radius", "fit", "border", "borderWidth", "onClick", "onHover", "tooltip" }),
+  image = set({ "width", "height", "flexGrow", "opacity", "visible", "path", "radius", "fit", "border", "borderWidth", "onClick", "onHover", "tooltip", "clipboardEntry" }),
   pixel_stream = set({ "width", "height", "flexGrow", "opacity", "visible", "path", "radius", "fit", "onPointerMove", "onPointerDown", "onPointerUp", "onPointerCancel", "onRightClick", "onMiddleClick", "onScroll", "onTextInput", "onKeyEvent" }),
   color_picker = set({ "width", "flexGrow", "opacity", "visible", "value", "alpha", "inputs", "swatches", "enabled", "onChange", "onChangeEnd" }),
   separator = set({ "width", "height", "flexGrow", "opacity", "visible", "thickness", "color", "spacing", "orientation" }),

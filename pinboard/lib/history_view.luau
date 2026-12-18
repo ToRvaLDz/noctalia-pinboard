@@ -108,6 +108,8 @@ local function textRow(kit, row, checked, handlers)
 end
 
 -- Grey and inert: no click, no button. The hint is the tooltip of the row.
+local THUMB_W, THUMB_H = 72, 48
+
 local function imageRow(kit, row)
   local ui = kit.ui
   return ui.row({
@@ -120,7 +122,8 @@ local function imageRow(kit, row)
     align = "center",
     tooltip = kit.tr("panel.history_image_hint"),
   }, {
-    ui.glyph({ name = "photo", size = 18, color = "on_surface_variant" }),
+    -- the shell decrypts the entry and draws it: the plugin never reads the image
+    ui.image({ clipboardEntry = row.id, width = THUMB_W, height = THUMB_H, radius = 6, fit = "cover" }),
     ui.column({ flexGrow = 1, gap = 2 }, {
       ui.label({ text = kit.tr("panel.history_image", { size = row.size }), fontSize = 13, color = "on_surface_variant" }),
       timeLine(kit, row, nil),

@@ -194,7 +194,7 @@ T.test("a locked row has a lock glyph with its tooltip, in the same row", functi
   T.truthy(pnl:find("hpin:p1"), "a locked entry can still be pinned")
 end)
 
-T.test("an image row is grey and inert: size and time, the hint as a tooltip, no click, no pin button", function()
+T.test("an image row shows its thumbnail and is inert: size and time, the hint as a tooltip, no click, no pin button", function()
   local _, _, pnl = bootOpen(function(host)
     host:setHistory({ { id = "i1", image = true, size = 1258291, at = NOW - 120000 }, text("e1") })
   end)
@@ -206,7 +206,8 @@ T.test("an image row is grey and inert: size and time, the hint as a tooltip, no
   T.eq(lastCall(pnl, "panel.history_image").subst, { size = "1.2 MB" })
   T.eq(pnl:find("htime:i1").children[1].props.text, "08:11")
   T.eq(pnl:find("hlock:i1"), nil, "an image that is not locked has no lock")
-  T.eq(row.children[1].props.name, "photo")
+  T.eq(row.children[1].type, "image")
+  T.eq(row.children[1].props.clipboardEntry, "i1", "the shell draws the entry itself")
   T.truthy(pnl:find("hpin:e1"), "the text row beside it is still active")
 end)
 
